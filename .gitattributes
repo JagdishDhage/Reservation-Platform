@@ -1,0 +1,5 @@
+# Shell scripts must keep LF endings or they fail on Linux CI ("bad interpreter").
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.jar binary

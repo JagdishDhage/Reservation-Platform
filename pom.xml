@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+      One parent for the whole monorepo. Every module inherits the same Spring Boot BOM,
+      so library versions (Testcontainers, Flyway, Jackson, Kafka, Lettuce) are decided
+      in exactly one place. See docs/adr/0001-monorepo-and-versions.md.
+    -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.reservationplatform</groupId>
+    <artifactId>reservation-platform</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>reservation-platform</name>
+
+    <modules>
+        <module>common</module>
+        <module>gateway</module>
+        <module>inventory-service</module>
+        <module>reservation-service</module>
+        <module>payment-service</module>
+        <module>notification-service</module>
+    </modules>
+
+    <properties>
+        <java.version>25</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.reservationplatform</groupId>
+                <artifactId>common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <!-- Stable jar names (inventory-service.jar, not inventory-service-0.1.0-SNAPSHOT.jar)
+             so the Dockerfile can COPY a predictable path. -->
+        <finalName>${project.artifactId}</finalName>
+    </build>
+</project>

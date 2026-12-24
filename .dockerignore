@@ -1,0 +1,4 @@
+# The service images only need the built jar. Sending the whole repo as build
+# context would be slow, so everything is excluded except the jars.
+*
+!*/target/*.jar
