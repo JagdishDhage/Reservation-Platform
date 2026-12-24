@@ -1,0 +1,151 @@
+# Local environment: all infrastructure plus the 5 services.
+#
+#   make up        build jars, start everything, wait until every container is healthy
+#   make infra-up  start only infrastructure (run the services from your IDE instead)
+#   make down      stop and DELETE all data (every demo starts from a clean state)
+#
+# Host ports (localhost):
+#   gateway 8080 | inventory 8081 | reservation 8082 | payment 8083 | notification 8084
+#   postgres: inventory 5433 | reservation 5434 | payment 5435 | notification 5436
+#   redpanda (Kafka API) 19092 | redis 6379 | grafana 3000 | OTLP grpc 4317, http 4318
+name: reservation-platform
+
+# --- Shared settings ---------------------------------------------------------------
+x-postgres-healthcheck: &postgres-healthcheck
+  interval: 5s
+  timeout: 3s
+  retries: 20
+
+# Each service below adds its own `build` (which jar) and env vars on top of this.
+x-service: &service
+  environment: &service-env
+    # Small heap: 5 JVMs plus infrastructure have to fit on a laptop.
+    JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -Xss512k
+  deploy:
+    resources:
+      limits:
+        memory: 512m
+
+services:
+  # --- One Postgres per service --------------------------------------------------------
+  # Separate containers, separate users, separate passwords. A service is only ever given
+  # its own credentials, so it CANNOT query another service's tables.
+  postgres-inventory:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: inventory, POSTGRES_USER: inventory, POSTGRES_PASSWORD: inventory }
+    ports: ["5433:5432"]
+    healthcheck: { <<: *postgres-healthcheck, test: ["CMD-SHELL", "pg_isready -U inventory -d inventory"] }
+
+  postgres-reservation:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: reservation, POSTGRES_USER: reservation, POSTGRES_PASSWORD: reservation }
+    ports: ["5434:5432"]
+    healthcheck: { <<: *postgres-healthcheck, test: ["CMD-SHELL", "pg_isready -U reservation -d reservation"] }
+
+  postgres-payment:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: payment, POSTGRES_USER: payment, POSTGRES_PASSWORD: payment }
+    ports: ["5435:5432"]
+    healthcheck: { <<: *postgres-healthcheck, test: ["CMD-SHELL", "pg_isready -U payment -d payment"] }
+
+  postgres-notification:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: notification, POSTGRES_USER: notification, POSTGRES_PASSWORD: notification }
+    ports: ["5436:5432"]
+    healthcheck: { <<: *postgres-healthcheck, test: ["CMD-SHELL", "pg_isready -U notification -d notification"] }
+
+  # --- Redpanda: Kafka-API-compatible broker, single node, no ZooKeeper -----------------
+  redpanda:
+    image: redpandadata/redpanda:v26.1.22
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container        # single-node dev settings (no fsync tuning, etc.)
+      - --smp=1
+      - --memory=1G
+      # Two listeners: "internal" for containers (redpanda:9092), "external" for the host
+      # (localhost:19092). A client must be told an address it can actually reach.
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports: ["19092:19092"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # --- Redis: a helper (rate limits, cache, idempotency fast path), never the truth -----
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # --- Grafana + Loki + Tempo + Prometheus/Mimir + OTel collector in one image ----------
+  lgtm:
+    image: grafana/otel-lgtm:0.44.0
+    ports: ["3000:3000", "4317:4317", "4318:4318"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # --- The 5 services ------------------------------------------------------------------
+  gateway:
+    <<: *service
+    build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: gateway } }
+    environment:
+      <<: *service-env
+      SPRING_DATA_REDIS_HOST: redis
+    ports: ["8080:8080"]
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    depends_on:
+      redis: { condition: service_healthy }
+
+  inventory-service:
+    <<: *service
+    build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: inventory-service } }
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-inventory:5432/inventory
+    ports: ["8081:8081"]
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    depends_on:
+      postgres-inventory: { condition: service_healthy }
+
+  reservation-service:
+    <<: *service
+    build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: reservation-service } }
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-reservation:5432/reservation
+    ports: ["8082:8082"]
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    depends_on:
+      postgres-reservation: { condition: service_healthy }
+
+  payment-service:
+    <<: *service
+    build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: payment-service } }
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-payment:5432/payment
+    ports: ["8083:8083"]
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8083/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    depends_on:
+      postgres-payment: { condition: service_healthy }
+
+  notification-service:
+    <<: *service
+    build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: notification-service } }
+    environment:
+      <<: *service-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-notification:5432/notification
+    ports: ["8084:8084"]
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8084/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    depends_on:
+      postgres-notification: { condition: service_healthy }
