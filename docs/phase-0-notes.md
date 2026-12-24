@@ -33,12 +33,12 @@ flowchart LR
 | All modules compile, jars are packaged | Done, run locally |
 | `common` unit tests (7) | Green, run locally |
 | Gateway jar boots, `/actuator/health` answers | Checked by hand (Redis correctly showed DOWN because none was running) |
-| Testcontainers smoke tests (5) | Green in CI (GitHub Actions, run 51640619765, 2026-12-24). Not yet run locally: Docker is not installed on the dev machine |
-| `make up` brings everything healthy | **NOT RUN**: needs Docker and `make` |
-| `make test` green twice in a row | Once in CI. Twice locally: **NOT RUN**, needs Docker and `make` |
+| Testcontainers smoke tests (5) | Green locally (Windows, Docker 29.10.2) and in CI (GitHub Actions run 51640619765) |
+| `make up` brings everything healthy | Done 2026-12-25 from PowerShell: 12/12 containers Healthy, all 5 services HTTP 200 `UP` |
+| `make test` green twice in a row | Done locally from PowerShell, 2 consecutive runs, 19 tests each, 0 failures (second run 1:07 min) |
 | CI green | Done: first push, `make test` step passed |
 
-To finish Phase 0: install Docker Desktop and GNU make (`choco install make`), then run the commands below.
+All Definition of Done items are met.
 
 ## Why each non-obvious decision was made
 
@@ -96,7 +96,7 @@ so its equivalent proof is "boots and reaches its Redis".
 ## Commands
 
 ```bash
-# Everything below runs in Git Bash on Windows, or any shell on Linux/macOS.
+# Works in PowerShell, cmd, Git Bash, Linux and macOS (needs Docker running and GNU make).
 make build        # compile and package
 make test         # all tests; Testcontainers starts real Postgres/Redis containers
 make up           # start the whole stack and wait until healthy, then print health
@@ -105,16 +105,18 @@ make logs         # follow logs
 make down         # stop and delete all data
 ```
 
-How to read `make health` output (one line per service):
+How to read `make health` output (service name, then its health JSON and HTTP code):
 
 ```
-inventory-service      {"components":{"db":{"status":"UP"},...},"status":"UP"}
-gateway                {"components":{...,"redis":{"status":"UP"},...},"status":"UP"}
+gateway :8080
+{"components":{...,"redis":{"status":"UP"},...},"status":"UP"} [HTTP 200]
+inventory-service :8081
+{"components":{"db":{"status":"UP"},...},"status":"UP"} [HTTP 200]
 ```
 
 - The last `"status"` is the overall result. It is `UP` only if every component is `UP`.
 - `db` is the service's own Postgres. `redis` is the gateway's Redis.
-- `UNREACHABLE` means the service is not running or not listening on its port.
+- `[HTTP 000]` means nothing is listening on that port (service not running).
 - If a component says `DOWN`, the HTTP status is 503: that is how Docker and Kubernetes
   healthchecks notice it.
 
