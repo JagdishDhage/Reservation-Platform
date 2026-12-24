@@ -33,10 +33,10 @@ flowchart LR
 | All modules compile, jars are packaged | Done, run locally |
 | `common` unit tests (7) | Green, run locally |
 | Gateway jar boots, `/actuator/health` answers | Checked by hand (Redis correctly showed DOWN because none was running) |
-| Testcontainers smoke tests (5) | **NOT RUN**: Docker is not installed on the dev machine yet |
+| Testcontainers smoke tests (5) | Green in CI (GitHub Actions, run 51640619765, 2026-12-24). Not yet run locally: Docker is not installed on the dev machine |
 | `make up` brings everything healthy | **NOT RUN**: needs Docker and `make` |
-| `make test` green twice in a row | **NOT RUN**: needs Docker and `make` |
-| CI green | **NOT RUN**: the repo is not pushed to GitHub yet |
+| `make test` green twice in a row | Once in CI. Twice locally: **NOT RUN**, needs Docker and `make` |
+| CI green | Done: first push, `make test` step passed |
 
 To finish Phase 0: install Docker Desktop and GNU make (`choco install make`), then run the commands below.
 
