@@ -1,0 +1,27 @@
+# Defaults target the docker-compose Postgres published on localhost:5434, so the
+# service can be started from the IDE after `make infra-up`. Inside docker-compose the
+# same keys are overridden by env vars (SPRING_DATASOURCE_URL etc.).
+spring:
+  application:
+    name: reservation-service
+  datasource:
+    # This service's OWN database and OWN user. It has no credentials for any other DB,
+    # so cross-service SQL is impossible, not just discouraged.
+    url: jdbc:postgresql://localhost:5434/reservation
+    username: reservation
+    password: reservation
+
+server:
+  port: 8082
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      # Shows each component's UP/DOWN (db, diskSpace) but no details such as the JDBC URL.
+      show-components: always
+      probes:
+        enabled: true
