@@ -16,7 +16,7 @@ endif
 # 000 = nothing is listening on that port. "-" in front: keep going if one service fails.
 HEALTH := curl -s -w " [HTTP %{http_code}]\n"
 
-.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery demo-saga-compensation demo-saga-compensation-run
+.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery demo-saga-compensation demo-saga-compensation-run demo-cache-stampede demo-redis-down demo-redis-down-run
 
 help:
 	@echo make build: compile and package all modules (skips tests)
@@ -33,6 +33,8 @@ help:
 	@echo make demo-double-submit: 50 parallel requests, one Idempotency-Key, naive vs fixed
 	@echo make demo-duplicate-delivery: one event handled 100 times, naive consumer vs inbox
 	@echo make demo-saga-compensation: 1000 reservations, 30%% payment failures, on the real stack, naive then fixed
+	@echo make demo-cache-stampede: 1000 readers on an expiring hot key, Postgres loads naive vs fixed (Testcontainers)
+	@echo make demo-redis-down: traffic through the gateway while Redis is stopped and started, on the real stack
 
 build:
 	$(MVN) package -DskipTests
@@ -122,3 +124,25 @@ demo-saga-compensation-run: export FAIL_RATE = 0.3
 demo-saga-compensation-run:
 	$(COMPOSE) up -d --build --wait
 	$(DEMO) -pl reservation-service -Dtest=SagaCompensationDemo -Dsaga.demo.mode=$(MODE)
+
+# ---- Phase 4: cache stampede and Redis down -------------------------------------------
+
+# Failure mode 6. Testcontainers (real Redis + Postgres), no stack needed: 1000 concurrent readers
+# arrive just as the cached copy of one hot slot expires. Prints Postgres loads per expiry and
+# read latency, naive cache-aside vs single-flight + jitter.
+demo-cache-stampede:
+	$(DEMO) -pl inventory-service -Dtest=CacheStampedeDemo
+
+# Real stack. Rate limits are set so the per-user limit is hit (100 per 10 s per user, IP limit
+# out of the way), payments never fail, so every reservation should end CONFIRMED. The demo
+# itself runs `docker compose stop redis` and `docker compose start redis` in the middle.
+demo-redis-down: build
+	@$(MAKE) --no-print-directory demo-redis-down-run
+
+demo-redis-down-run: export RATELIMIT_PER_USER_REQUESTS = 100
+demo-redis-down-run: export RATELIMIT_PER_IP_REQUESTS = 100000
+demo-redis-down-run: export FAIL_RATE = 0
+demo-redis-down-run: export DEMO_NAIVE_SAGACOMPENSATION = false
+demo-redis-down-run:
+	$(COMPOSE) up -d --build --wait
+	$(DEMO) -pl gateway -Dtest=RedisDownDemo
