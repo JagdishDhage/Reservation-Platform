@@ -16,7 +16,7 @@ endif
 # 000 = nothing is listening on that port. "-" in front: keep going if one service fails.
 HEALTH := curl -s -w " [HTTP %{http_code}]\n"
 
-.PHONY: help build test up infra-up down logs ps health
+.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run
 
 help:
 	@echo make build: compile and package all modules (skips tests)
@@ -27,6 +27,8 @@ help:
 	@echo make logs: follow logs of all containers
 	@echo make ps: show container status
 	@echo make down: stop everything and DELETE all data
+	@echo make demo-last-slot-race: naive vs fixed vs Redis-lock oversell table (Testcontainers, no stack needed)
+	@echo make load-last-slot-race: k6 against the running stack, naive then fixed (run make up first)
 
 build:
 	$(MVN) package -DskipTests
@@ -65,3 +67,22 @@ health:
 	-@$(HEALTH) http://localhost:8083/actuator/health
 	@echo notification-service :8084
 	-@$(HEALTH) http://localhost:8084/actuator/health
+
+# ---- Failure mode 4: last-slot race ---------------------------------------------------
+
+# Self-contained: starts its own Postgres + Redis containers, runs 200-thread races against the
+# naive, fixed and Redis-lock strategies, and prints the before/after table.
+demo-last-slot-race:
+	$(MVN) -q -pl inventory-service test -Dtest=LastSlotRaceDemo -Dsurefire.failIfNoSpecifiedTests=false
+
+# k6 over real HTTP. Restarts inventory-service in naive mode, measures, then restarts it in
+# fixed mode and measures again. Results: loadtest/results/last-slot-race-<mode>.md
+load-last-slot-race: build
+	@$(MAKE) --no-print-directory load-last-slot-race-run NAIVE=true MODE=naive
+	@$(MAKE) --no-print-directory load-last-slot-race-run NAIVE=false MODE=fixed
+
+# One measured run. NAIVE=true|false picks the hold strategy via the container's env var.
+load-last-slot-race-run: export DEMO_NAIVE_LASTSLOTRACE = $(NAIVE)
+load-last-slot-race-run:
+	$(COMPOSE) up -d --build --wait inventory-service
+	k6 run --quiet -e MODE=$(MODE) loadtest/last-slot-race.js

@@ -112,6 +112,11 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-inventory:5432/inventory
+      # Only the Redis lock experiment uses Redis. Not a startup dependency (see depends_on).
+      SPRING_DATA_REDIS_HOST: redis
+      # Failure-mode switches. Spring maps DEMO_NAIVE_LASTSLOTRACE to demo.naive.last-slot-race
+      # (env var names drop the dashes). `make load-last-slot-race` flips it; default is FIXED.
+      DEMO_NAIVE_LASTSLOTRACE: ${DEMO_NAIVE_LASTSLOTRACE:-false}
     ports: ["8081:8081"]
     healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
