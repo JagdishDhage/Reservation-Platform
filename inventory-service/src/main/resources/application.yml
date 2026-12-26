@@ -10,6 +10,32 @@ spring:
     url: jdbc:postgresql://localhost:5433/inventory
     username: inventory
     password: inventory
+  data:
+    redis:
+      # Used ONLY by the Redis lock experiment (demo.experiment.redis-lock). Lettuce connects
+      # lazily, so with the experiment off, the service never opens a Redis connection.
+      host: localhost
+      port: 6379
+  mvc:
+    problemdetails:
+      # Validation errors come back as RFC 9457 problem JSON, like our own errors.
+      enabled: true
+
+inventory:
+  hold:
+    # How long an unpaid hold counts. Enforced by the expiry job in Phase 3.
+    ttl: 10m
+
+# Failure-mode switches (CLAUDE.md rule 6). Both false = the FIXED behaviour.
+demo:
+  naive:
+    # true = read-then-write hold. Oversells under concurrency. Demo only.
+    last-slot-race: false
+  experiment:
+    # true = naive hold wrapped in a Redis lock. Shows why a lock is not enough. Demo only.
+    redis-lock: false
+    redis-lock-ttl: 2s
+    redis-lock-acquire-timeout: 10s
 
 server:
   port: 8081
@@ -25,3 +51,8 @@ management:
       show-components: always
       probes:
         enabled: true
+  health:
+    redis:
+      # Redis is not a dependency of the real hold path. If it counted towards health, a Redis
+      # outage would mark inventory DOWN and take capacity offline for no reason.
+      enabled: false

@@ -23,6 +23,17 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <!-- Redis here is ONLY for the Phase 1 lock EXPERIMENT (demo.experiment.redis-lock),
+             which shows why a distributed lock is not a safe way to protect capacity.
+             The real (fixed) hold path never touches Redis. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
         <!-- Plain JDBC (JdbcClient), not JPA: the important statements in this project are
              hand-written SQL (conditional UPDATE, FOR UPDATE SKIP LOCKED). See ADR 0001. -->
         <dependency>
