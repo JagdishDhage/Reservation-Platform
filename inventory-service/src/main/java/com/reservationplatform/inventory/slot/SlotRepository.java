@@ -30,7 +30,7 @@ public class SlotRepository {
         return jdbc.sql("""
                         SELECT s.id, s.capacity, s.available,
                                (SELECT count(*) FROM slot_hold h
-                                WHERE h.slot_id = s.id AND h.status = 'HELD') AS active_holds
+                                WHERE h.slot_id = s.id AND h.status IN ('HELD', 'CONFIRMED')) AS active_holds
                         FROM slot s
                         WHERE s.id = :id
                         """)
@@ -62,6 +62,17 @@ public class SlotRepository {
                         """)
                 .param("reservationId", reservationId)
                 .param("slotId", slotId)
+                .update();
+    }
+
+    /**
+     * The reservation was paid: its hold becomes permanent, so the expiry job can no longer
+     * release it. Returns rows affected: 0 means the hold was not HELD any more (already
+     * confirmed, or already released by expiry; see ReservationConfirmedHandler).
+     */
+    public int confirmHold(UUID reservationId) {
+        return jdbc.sql("UPDATE slot_hold SET status = 'CONFIRMED' WHERE reservation_id = :reservationId AND status = 'HELD'")
+                .param("reservationId", reservationId)
                 .update();
     }
 

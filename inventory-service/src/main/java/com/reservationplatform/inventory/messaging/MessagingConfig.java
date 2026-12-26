@@ -11,6 +11,9 @@ import com.reservationplatform.common.event.EventEnvelopeCodec;
 import com.reservationplatform.common.inbox.IdempotentConsumer;
 import com.reservationplatform.common.outbox.OutboxWriter;
 import com.reservationplatform.inventory.hold.ConditionalUpdateHoldStrategy;
+import com.reservationplatform.inventory.slot.SlotRepository;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 @Configuration
 public class MessagingConfig {
@@ -25,12 +28,29 @@ public class MessagingConfig {
     }
 
     @Bean
+    ReleaseSlotHandler releaseSlotHandler(IdempotentConsumer inbox, SlotRepository slots, OutboxWriter outbox,
+                                          EventEnvelopeCodec codec,
+                                          @Value("${inventory.chaos.release-fail-rate:0}") double failRate) {
+        if (failRate > 0) {
+            log.warn("CHAOS: {}% of slot releases will fail (inventory.chaos.release-fail-rate)", failRate * 100);
+        }
+        return new ReleaseSlotHandler(inbox, slots, outbox, codec, failRate);
+    }
+
+    @Bean
+    ReservationConfirmedHandler reservationConfirmedHandler(IdempotentConsumer inbox, SlotRepository slots,
+                                                            EventEnvelopeCodec codec, MeterRegistry meters) {
+        return new ReservationConfirmedHandler(inbox, slots, codec, meters);
+    }
+
+    @Bean
     ReservationEventsListener reservationEventsListener(
-            EventEnvelopeCodec codec, ReservationRequestedHandler handler,
+            EventEnvelopeCodec codec, ReservationRequestedHandler holdHandler, ReleaseSlotHandler releaseHandler,
+            ReservationConfirmedHandler confirmHandler,
             @Value("${demo.naive.duplicate-delivery:false}") boolean naive) {
         if (naive) {
             log.warn("DEMO MODE: naive consumer is active. Redelivered events WILL be applied again.");
         }
-        return new ReservationEventsListener(codec, handler, naive);
+        return new ReservationEventsListener(codec, holdHandler, releaseHandler, confirmHandler, naive);
     }
 }

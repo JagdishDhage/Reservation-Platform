@@ -33,8 +33,15 @@ spring:
 
 inventory:
   hold:
-    # How long an unpaid hold counts. Enforced by the expiry job in Phase 3.
+    # How long an unpaid hold counts. After that the expiry job gives the seat back.
     ttl: 10m
+    expiry:
+      # The safety net for seats the saga failed to release (Phase 3).
+      interval: 5s
+      batch-size: 100
+  chaos:
+    # Share of ReleaseSlot commands that fail (0 to 1). Used to make compensation fail.
+    release-fail-rate: 0
 
 outbox:
   publisher:
