@@ -1,5 +1,5 @@
-# Defaults target the docker-compose Redis on localhost:6379. Inside docker-compose,
-# SPRING_DATA_REDIS_HOST overrides the host.
+# Defaults target the services on localhost (started from the IDE after `make infra-up`).
+# Inside docker-compose, env vars override the URIs, the Redis host and the JWT secret.
 spring:
   application:
     name: gateway
@@ -7,6 +7,53 @@ spring:
     redis:
       host: localhost
       port: 6379
+      # Short timeouts: the denylist is checked on refresh only; better a fast 503 than a hang.
+      timeout: 500ms
+      connect-timeout: 500ms
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          # Spring Cloud Gateway (WebMVC). Only these paths are reachable from outside; payment
+          # and notification are internal (events only) and have no route on purpose.
+          routes:
+            - id: inventory
+              uri: ${INVENTORY_URI:http://localhost:8081}
+              predicates:
+                - Path=/slots/**
+            - id: reservation
+              uri: ${RESERVATION_URI:http://localhost:8082}
+              predicates:
+                - Path=/reservations/**
+
+auth:
+  issuer: reservation-platform-gateway
+  # LOCAL DEVELOPMENT ONLY. docker-compose and any real deployment set AUTH_JWT_SECRET.
+  secret: ${AUTH_JWT_SECRET:local-dev-only-secret-change-me-0123456789}
+  access-token-ttl: 15m
+  refresh-token-ttl: 7d
+  # Fixed demo accounts (no user database in this project). userId is what services see.
+  demo-users:
+    - username: alice
+      password: alice-demo-password
+      user-id: 11111111-1111-1111-1111-111111111111
+    - username: bob
+      password: bob-demo-password
+      user-id: 22222222-2222-2222-2222-222222222222
+    - username: carol
+      password: carol-demo-password
+      user-id: 33333333-3333-3333-3333-333333333333
+
+ratelimit:
+  # Strict per user; looser per IP, because many players share one NAT address at a venue.
+  per-user:
+    requests: ${RATELIMIT_PER_USER_REQUESTS:20}
+    period: 10s
+  per-ip:
+    requests: ${RATELIMIT_PER_IP_REQUESTS:100}
+    period: 10s
+  # Bucket4j's Redis calls. If Redis does not answer in time, the request is let through.
+  redis-timeout: 200ms
 
 server:
   port: 8080
@@ -21,3 +68,8 @@ management:
       show-components: always
       probes:
         enabled: true
+  health:
+    redis:
+      # The gateway must keep serving when Redis is down (rate limiting fails open), so a Redis
+      # outage must not mark it DOWN and get it pulled out of the load balancer.
+      enabled: false

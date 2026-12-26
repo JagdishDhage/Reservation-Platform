@@ -101,10 +101,19 @@ services:
     environment:
       <<: *service-env
       SPRING_DATA_REDIS_HOST: redis
+      INVENTORY_URI: http://inventory-service:8081
+      RESERVATION_URI: http://reservation-service:8082
+      # Demo secret for the local stack only (HS256 needs at least 32 bytes). Override it from
+      # your shell for anything that is not your laptop.
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-compose-demo-secret-not-for-production-0123456789}
+      RATELIMIT_PER_USER_REQUESTS: ${RATELIMIT_PER_USER_REQUESTS:-20}
+      RATELIMIT_PER_IP_REQUESTS: ${RATELIMIT_PER_IP_REQUESTS:-100}
     ports: ["8080:8080"]
     healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    # Redis is not a startup dependency: the gateway starts without it (rate limiting fails open).
     depends_on:
-      redis: { condition: service_healthy }
+      inventory-service: { condition: service_healthy }
+      reservation-service: { condition: service_healthy }
 
   inventory-service:
     <<: *service

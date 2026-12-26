@@ -17,9 +17,30 @@
     <!-- Routing, JWT and Bucket4j arrive in Phase 4. Phase 0 only proves the app boots and
          reaches Redis, which is the only state it will ever own. -->
     <dependencies>
+        <!-- Spring Cloud Gateway, servlet (WebMVC) flavour: same programming model as the
+             services, no reactive stack to learn. Version from the Spring Cloud BOM (ADR 0006). -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <!-- JWT: Spring Security's resource server validates tokens; its Nimbus JOSE support
+             also signs the demo tokens issued by /auth/login. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+        </dependency>
+        <!-- Rate limiting: token buckets kept in Redis, shared by every gateway instance. -->
+        <dependency>
+            <groupId>com.bucket4j</groupId>
+            <artifactId>bucket4j_jdk17-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.bucket4j</groupId>
+            <artifactId>bucket4j_jdk17-lettuce</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

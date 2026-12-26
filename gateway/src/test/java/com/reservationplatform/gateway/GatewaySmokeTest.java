@@ -20,8 +20,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Phase 0 smoke test for the gateway. The gateway has no Postgres by design (it owns only
- * Redis), so this test proves the equivalent: it boots against a REAL Redis 7 and its
- * health endpoint reports UP, including the Redis component.
+ * Redis), so this test proves the equivalent: it boots against a REAL Redis 7, uses it, and its
+ * health endpoint reports UP.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -46,14 +46,18 @@ class GatewaySmokeTest {
         assertThat(redisTemplate.opsForValue().get("smoke")).isEqualTo("ok");
     }
 
+    /**
+     * Since Phase 4 Redis is NOT part of the gateway's health: rate limiting fails open, so a
+     * Redis outage must not mark the gateway DOWN (see application.yml).
+     */
     @Test
-    void healthEndpointReportsUpIncludingRedis() throws IOException, InterruptedException {
+    void healthEndpointReportsUpWithoutDependingOnRedis() throws IOException, InterruptedException {
         HttpResponse<String> response = HttpClient.newHttpClient().send(
                 HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/health")).build(),
                 HttpResponse.BodyHandlers.ofString());
 
         // 200 means overall UP: Spring returns 503 when any component is DOWN.
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("\"redis\":{\"status\":\"UP\"}");
+        assertThat(response.body()).doesNotContain("\"redis\"");
     }
 }
