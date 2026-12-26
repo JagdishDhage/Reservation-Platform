@@ -10,9 +10,10 @@ Service containers are limited to 512 MB each, Hikari pool = 10 connections (def
 
 | # | Failure mode | Metric | Naive | Fixed | Run date / command |
 |---|---|---|---|---|---|
-| 1 | dual-write | lost events | NOT RUN | NOT RUN | |
-| 2 | double-submit | duplicates created | NOT RUN | NOT RUN | |
-| 3 | duplicate-delivery | double effects | NOT RUN | NOT RUN | |
+| 1 | dual-write | lost events, 100 reservations with simulated crashes (demo) | 22 | 0 | 2026-12-26, `make demo-dual-write` |
+| 2 | double-submit | reservations from 50 parallel POSTs, one Idempotency-Key (demo) | 50 | 1 | 2026-12-26, `make demo-double-submit` |
+| 2 | double-submit | same, with Redis unreachable (Postgres UNIQUE only) | n/a | 1 | 2026-12-26, `make demo-double-submit` |
+| 3 | duplicate-delivery | SlotHeld answers from one event handled 100 times (demo) | 100 | 1 | 2026-12-26, `make demo-duplicate-delivery` |
 | 4 | last-slot-race | oversold seats, capacity 1, 200 concurrent (k6 over HTTP) | 2 | 0 | 2026-12-26, `make load-last-slot-race` |
 | 4 | last-slot-race | extra seats sold, 100 VUs x 20 s on one slot (k6) | 6,317 | 0 | 2026-12-26, `make load-last-slot-race` |
 | 4 | last-slot-race | oversold seats, 12 rounds x 200 threads, real Postgres (demo) | 481 | 0 | 2026-12-26, `make demo-last-slot-race` |
@@ -23,6 +24,54 @@ Service containers are limited to 512 MB each, Hikari pool = 10 connections (def
 | 8 | cascading-failure | gateway error rate, p99 | NOT RUN | NOT RUN | |
 | 9 | tracing-drill | time to find slow span | NOT RUN | NOT RUN | |
 | 10 | load-report | throughput, p50/p95/p99 | NOT RUN | NOT RUN | |
+
+## 1. Dual write: detail (`make demo-dual-write`, 2026-12-26)
+
+100 reservations against real Postgres and Redpanda (Testcontainers). Crashes are simulated by
+throwing an exception at the dangerous line. The random generator has a fixed seed (42), so
+the same requests "crash" on every run.
+
+| Strategy | Reservations | Crashes | Events on the topic (distinct) | Lost |
+|---|---|---|---|---|
+| naive `save()` then `kafka.send()`, 30% crash chance between them | 100 | 22 | 78 | 22 |
+| outbox + publisher (batch 10), 3% crash chance after each broker ack | 100 | 2 | 100 | 0 |
+
+How to read it:
+- Naive: each crash happened after the DB commit and before the send. The reservation exists,
+  the event does not, and nothing will ever retry it: 22 reservations stay `PENDING` forever.
+- Outbox: the event row commits with the reservation, so a crash cannot separate them. The
+  publisher crashed twice; each time the batch's "mark published" transaction rolled back, and
+  the next run sent those rows again. That produced 20 duplicate copies on the topic (2 crashes
+  x batch of 10), all with their original `eventId`. Duplicates are the price of
+  at-least-once delivery; failure mode 3 shows the consumer absorbing them.
+
+## 2. Double submit: detail (`make demo-double-submit`, 2026-12-26)
+
+50 HTTP requests fired in parallel at the real reservation-service (Testcontainers Postgres,
+Redis), all with the same `Idempotency-Key`.
+
+| Strategy | Reservations created | Responses with the same reservation id |
+|---|---|---|
+| naive: key ignored | 50 | - |
+| Redis `SET NX` + Postgres UNIQUE | 1 | 50/50 |
+| Redis unreachable, Postgres UNIQUE only | 1 | 50/50 |
+
+The third row is the important one: Redis is a speed-up, not the guarantee (CLAUDE.md rule 1).
+
+## 3. Duplicate delivery: detail (`make demo-duplicate-delivery`, 2026-12-26)
+
+The same `ReservationRequested` event (one `eventId`) handled 100 times by inventory-service on
+real Postgres.
+
+| Consumer | Seats held | SlotHeld events emitted |
+|---|---|---|
+| naive: apply every delivery | 1 | 100 |
+| inbox: `processed_message` in the same transaction | 1 | 1 |
+| inbox, first attempt crashes before commit, then redelivered | 1 | 1 |
+
+Why the naive seat count is still 1: the Phase 1 `slot_hold` primary key already blocks a second
+hold for the same reservation. The damage is in the 100 answers: from Phase 3 on, each
+`SlotHeld` makes reservation-service request a payment.
 
 ## 4. Last-slot race: detail
 

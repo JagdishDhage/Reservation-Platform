@@ -38,6 +38,8 @@ Boot 4 support.
 4. **`common` is a plain Java library with no Spring dependency.** It holds only the event
    envelope (and, later, idempotency and outbox helpers). It contains no business logic, so no
    service is coupled to another service's domain.
+   *Superseded in Phase 2 by ADR 0003:* the outbox and inbox helpers need Spring JDBC,
+   Spring Kafka and Micrometer, so `common` now depends on them. It still has no business logic.
 5. **The gateway's routing library is deferred to Phase 4.** Phase 0 builds the gateway as a
    plain Spring MVC app with Redis, which is all it owns.
 
