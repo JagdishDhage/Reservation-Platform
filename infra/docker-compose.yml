@@ -114,6 +114,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-inventory:5432/inventory
       # Only the Redis lock experiment uses Redis. Not a startup dependency (see depends_on).
       SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
       # Failure-mode switches. Spring maps DEMO_NAIVE_LASTSLOTRACE to demo.naive.last-slot-race
       # (env var names drop the dashes). `make load-last-slot-race` flips it; default is FIXED.
       DEMO_NAIVE_LASTSLOTRACE: ${DEMO_NAIVE_LASTSLOTRACE:-false}
@@ -121,6 +122,7 @@ services:
     healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-inventory: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
 
   reservation-service:
     <<: *service
@@ -128,10 +130,19 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-reservation:5432/reservation
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      # Idempotency-Key fast path. Not a startup dependency: without Redis, Postgres decides.
+      SPRING_DATA_REDIS_HOST: redis
+      # Failure-mode switches (dashes dropped in env var names). Default = FIXED.
+      DEMO_NAIVE_DUALWRITE: ${DEMO_NAIVE_DUALWRITE:-false}
+      DEMO_NAIVE_DOUBLESUBMIT: ${DEMO_NAIVE_DOUBLESUBMIT:-false}
+      # Set to false to stop the outbox publisher (used to demo a crash before publishing).
+      OUTBOX_PUBLISHER_SCHEDULINGENABLED: ${OUTBOX_PUBLISHER_SCHEDULINGENABLED:-true}
     ports: ["8082:8082"]
     healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-reservation: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
 
   payment-service:
     <<: *service

@@ -16,7 +16,7 @@ endif
 # 000 = nothing is listening on that port. "-" in front: keep going if one service fails.
 HEALTH := curl -s -w " [HTTP %{http_code}]\n"
 
-.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run
+.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery
 
 help:
 	@echo make build: compile and package all modules (skips tests)
@@ -29,6 +29,9 @@ help:
 	@echo make down: stop everything and DELETE all data
 	@echo make demo-last-slot-race: naive vs fixed vs Redis-lock oversell table (Testcontainers, no stack needed)
 	@echo make load-last-slot-race: k6 against the running stack, naive then fixed (run make up first)
+	@echo make demo-dual-write: 100 reservations with crashes, naive save-then-send vs outbox
+	@echo make demo-double-submit: 50 parallel requests, one Idempotency-Key, naive vs fixed
+	@echo make demo-duplicate-delivery: one event handled 100 times, naive consumer vs inbox
 
 build:
 	$(MVN) package -DskipTests
@@ -70,10 +73,15 @@ health:
 
 # ---- Failure mode 4: last-slot race ---------------------------------------------------
 
+# Demo targets are self-contained Testcontainers runs (Docker must be running, no stack needed).
+# -am also builds the modules the service depends on (common). The demo classes are not named
+# *Test, so `make test` skips them; -Dtest selects one explicitly.
+DEMO = $(MVN) -q -am -Dsurefire.failIfNoSpecifiedTests=false test
+
 # Self-contained: starts its own Postgres + Redis containers, runs 200-thread races against the
 # naive, fixed and Redis-lock strategies, and prints the before/after table.
 demo-last-slot-race:
-	$(MVN) -q -pl inventory-service test -Dtest=LastSlotRaceDemo -Dsurefire.failIfNoSpecifiedTests=false
+	$(DEMO) -pl inventory-service -Dtest=LastSlotRaceDemo
 
 # k6 over real HTTP. Restarts inventory-service in naive mode, measures, then restarts it in
 # fixed mode and measures again. Results: loadtest/results/last-slot-race-<mode>.md
@@ -86,3 +94,14 @@ load-last-slot-race-run: export DEMO_NAIVE_LASTSLOTRACE = $(NAIVE)
 load-last-slot-race-run:
 	$(COMPOSE) up -d --build --wait inventory-service
 	k6 run --quiet -e MODE=$(MODE) loadtest/last-slot-race.js
+
+# ---- Failure modes 1, 2, 3: dual write, double submit, duplicate delivery -------------
+
+demo-dual-write:
+	$(DEMO) -pl reservation-service -Dtest=DualWriteDemo
+
+demo-double-submit:
+	$(DEMO) -pl reservation-service -Dtest=DoubleSubmitDemo
+
+demo-duplicate-delivery:
+	$(DEMO) -pl inventory-service -Dtest=DuplicateDeliveryDemo
