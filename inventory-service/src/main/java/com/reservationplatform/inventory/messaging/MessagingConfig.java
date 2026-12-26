@@ -1,0 +1,36 @@
+package com.reservationplatform.inventory.messaging;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.reservationplatform.common.event.EventEnvelopeCodec;
+import com.reservationplatform.common.inbox.IdempotentConsumer;
+import com.reservationplatform.common.outbox.OutboxWriter;
+import com.reservationplatform.inventory.hold.ConditionalUpdateHoldStrategy;
+
+@Configuration
+public class MessagingConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(MessagingConfig.class);
+
+    @Bean
+    ReservationRequestedHandler reservationRequestedHandler(ConditionalUpdateHoldStrategy hold, OutboxWriter outbox,
+                                                            IdempotentConsumer inbox, TransactionTemplate tx,
+                                                            EventEnvelopeCodec codec) {
+        return new ReservationRequestedHandler(hold, outbox, inbox, tx, codec);
+    }
+
+    @Bean
+    ReservationEventsListener reservationEventsListener(
+            EventEnvelopeCodec codec, ReservationRequestedHandler handler,
+            @Value("${demo.naive.duplicate-delivery:false}") boolean naive) {
+        if (naive) {
+            log.warn("DEMO MODE: naive consumer is active. Redelivered events WILL be applied again.");
+        }
+        return new ReservationEventsListener(codec, handler, naive);
+    }
+}

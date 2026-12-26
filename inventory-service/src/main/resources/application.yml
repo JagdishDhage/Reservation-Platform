@@ -10,6 +10,16 @@ spring:
     url: jdbc:postgresql://localhost:5433/inventory
     username: inventory
     password: inventory
+  kafka:
+    bootstrap-servers: localhost:19092
+    producer:
+      # The outbox marks an event published only after the broker fully persisted it.
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: inventory-service
+      auto-offset-reset: earliest
   data:
     redis:
       # Used ONLY by the Redis lock experiment (demo.experiment.redis-lock). Lettuce connects
@@ -26,11 +36,18 @@ inventory:
     # How long an unpaid hold counts. Enforced by the expiry job in Phase 3.
     ttl: 10m
 
-# Failure-mode switches (CLAUDE.md rule 6). Both false = the FIXED behaviour.
+outbox:
+  publisher:
+    interval: 100ms
+    batch-size: 100
+
+# Failure-mode switches (CLAUDE.md rule 6). All false = the FIXED behaviour.
 demo:
   naive:
     # true = read-then-write hold. Oversells under concurrency. Demo only.
     last-slot-race: false
+    # true = consumer applies every delivery (no inbox). Duplicates emit duplicate events.
+    duplicate-delivery: false
   experiment:
     # true = naive hold wrapped in a Redis lock. Shows why a lock is not enough. Demo only.
     redis-lock: false
@@ -44,7 +61,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        # metrics: read outbox.publish.lag and outbox.pending at /actuator/metrics/<name>.
+        include: health,metrics
   endpoint:
     health:
       # Shows each component's UP/DOWN (db, diskSpace) but no details such as the JDBC URL.

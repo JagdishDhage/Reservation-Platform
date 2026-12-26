@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -25,11 +27,21 @@ public class HoldStrategyConfig {
 
     private static final Logger log = LoggerFactory.getLogger(HoldStrategyConfig.class);
 
+    /**
+     * The fix runs in a NESTED transaction (a savepoint when a transaction is already open).
+     * Called from the HTTP API there is no outer transaction, so NESTED simply starts one.
+     * Called from the Kafka consumer, it runs inside the inbox transaction; a sold-out rollback
+     * then undoes only the hold attempt (back to the savepoint), while the processed_message row
+     * and the SlotRejected outbox event still commit. With plain REQUIRED, setRollbackOnly()
+     * would doom the whole consumer transaction.
+     */
     @Bean
     ConditionalUpdateHoldStrategy conditionalUpdateHoldStrategy(
-            JdbcClient jdbc, TransactionTemplate tx, Clock clock,
+            JdbcClient jdbc, PlatformTransactionManager txManager, Clock clock,
             @Value("${inventory.hold.ttl:10m}") Duration holdTtl) {
-        return new ConditionalUpdateHoldStrategy(jdbc, tx, clock, holdTtl);
+        TransactionTemplate nested = new TransactionTemplate(txManager);
+        nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        return new ConditionalUpdateHoldStrategy(jdbc, nested, clock, holdTtl);
     }
 
     @Bean
