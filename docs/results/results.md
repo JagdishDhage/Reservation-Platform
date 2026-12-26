@@ -18,7 +18,8 @@ Service containers are limited to 512 MB each, Hikari pool = 10 connections (def
 | 4 | last-slot-race | extra seats sold, 100 VUs x 20 s on one slot (k6) | 6,317 | 0 | 2026-12-26, `make load-last-slot-race` |
 | 4 | last-slot-race | oversold seats, 12 rounds x 200 threads, real Postgres (demo) | 481 | 0 | 2026-12-26, `make demo-last-slot-race` |
 | 4 | last-slot-race | Redis lock, holder paused 3x TTL: holds on capacity 1 | 2 | n/a (fix uses no lock) | 2026-12-26, `make demo-last-slot-race` |
-| 5 | saga-compensation | leaked capacity | NOT RUN | NOT RUN | |
+| 5 | saga-compensation | leaked seats, 1000 reservations, 30% payment failures (real stack) | 294 | 0 | 2026-12-26, `make demo-saga-compensation` |
+| 5 | saga-compensation | capacity invariant violations during that run | 0 (274 samples) | 0 (312 samples) | 2026-12-26, `make demo-saga-compensation` |
 | 6 | cache-stampede | DB queries per expiry | NOT RUN | NOT RUN | |
 | 7 | poison-message | time blocked / messages parked | NOT RUN | NOT RUN | |
 | 8 | cascading-failure | gateway error rate, p99 | NOT RUN | NOT RUN | |
@@ -119,3 +120,43 @@ Totals: naive 437 (run 1) and 481 (run 2) oversold seats; fixed 0 and 0.
 Observation: in both runs the FIRST naive round (capacity 1) did not oversell. A race is
 probabilistic; the first round runs on a cold JVM and connection pool. This is why the naive
 unit test retries up to 10 fresh slots before declaring "no bug".
+
+## 5. Saga compensation: detail (`make demo-saga-compensation`, 2026-12-26, one run per mode)
+
+Real stack (`docker compose`): inventory, reservation and payment over Redpanda, with the fake
+provider declining 30% of charges (`FAIL_RATE=0.3`). One slot with 1000 seats, 1000 reservations
+sent by 32 client threads. A sampler read `GET /slots/{id}` every 20 ms during the run.
+
+| | Naive (no compensation) | Fixed |
+|---|---|---|
+| CONFIRMED | 706 | 717 |
+| PAYMENT_FAILED (stuck, not terminal) | 294 | 0 |
+| CANCELLED | 0 | 283 |
+| REJECTED_NO_SLOT, COMPENSATION_FAILED, EXPIRED | 0 | 0 |
+| slot at the end: available / activeHolds | 0 / 1000 | 283 / 717 |
+| **leaked seats** (activeHolds - confirmed) | **294** | **0** |
+| invariant samples / violations | 274 / 0 | 312 / 0 |
+| time until every reservation settled | 8.6 s | 9.5 s |
+
+How to read it:
+- The capacity invariant (`available + activeHolds == capacity`) held in BOTH modes. It proves no
+  seat was created or lost, not that every held seat has an owner. That is why the leak needs
+  its own number.
+- Naive: the slot shows "sold out" (available 0) while 294 of its seats belong to nobody. Only
+  the hold-expiry job would free them, 10 minutes later (the hold TTL).
+- The confirmed counts differ (706 vs 717) because each charge is randomly declined; they are
+  two separate runs.
+
+Forced compensation failure on the same stack (2026-12-26, run by hand, commands in
+`docs/phase-3-notes.md`): with `INVENTORY_CHAOS_RELEASEFAILRATE=1` and `FAIL_RATE=1`, one
+reservation reached `COMPENSATION_FAILED` 32 s after it was created, after 5 `ReleaseSlot`
+attempts, and the command was parked on `reservation.events.dlq` (`attempts: 5`). After inventory
+was restarted with the rate at 0, `POST /reservations/{id}/compensation/replay` moved it to
+`CANCELLED` and the seat came back (available 1, activeHolds 0). A second replay answered 409.
+
+Invariant tests in `make test` (both runs of the Phase 3 DoD, 2026-12-26):
+
+| Test | What it randomises | Result |
+|---|---|---|
+| `CapacityInvariantTest` (inventory) | 150 reservations on 3 slots of 40 seats; 60% confirmed, 25% released (some duplicated, some retried), 15% abandoned to expiry; 30% of releases fail inside inventory | 0 violations, taken seats == confirmed, both runs |
+| `SagaInvariantTest` (reservation) | 150 reservations, 120 seats; 30% payments fail; 50% of ReleaseSlot dropped; 20% duplicate answers | run 1: 82 confirmed, 38 cancelled, 30 rejected, 1 replay, 59 dropped releases. Run 2: same counts, 2 replays, 55 dropped. One final event per reservation, no leak, both runs |
