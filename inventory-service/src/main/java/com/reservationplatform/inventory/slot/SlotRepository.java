@@ -3,6 +3,7 @@ package com.reservationplatform.inventory.slot;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -14,9 +15,11 @@ import org.springframework.stereotype.Repository;
 public class SlotRepository {
 
     private final JdbcClient jdbc;
+    private final ApplicationEventPublisher events;
 
-    public SlotRepository(JdbcClient jdbc) {
+    public SlotRepository(JdbcClient jdbc, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
+        this.events = events;
     }
 
     public void insert(UUID id, int capacity) {
@@ -81,5 +84,6 @@ public class SlotRepository {
         jdbc.sql("UPDATE slot SET available = available + 1, version = version + 1 WHERE id = :slotId")
                 .param("slotId", slotId)
                 .update();
+        events.publishEvent(new SlotSeatsChanged(slotId, +1));
     }
 }

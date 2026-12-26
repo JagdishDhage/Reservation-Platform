@@ -8,9 +8,12 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import com.reservationplatform.inventory.slot.SlotSeatsChanged;
 
 /**
  * THE FIX for the last-slot race (failure mode 4).
@@ -32,12 +35,15 @@ public class ConditionalUpdateHoldStrategy implements HoldStrategy {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Duration holdTtl;
+    private final ApplicationEventPublisher events;
 
-    public ConditionalUpdateHoldStrategy(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Duration holdTtl) {
+    public ConditionalUpdateHoldStrategy(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Duration holdTtl,
+                                         ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
         this.holdTtl = holdTtl;
+        this.events = events;
     }
 
     @Override
@@ -75,6 +81,7 @@ public class ConditionalUpdateHoldStrategy implements HoldStrategy {
                     status.setRollbackOnly();
                     return HoldResult.NO_SLOT;
                 }
+                events.publishEvent(new SlotSeatsChanged(slotId, -1));
                 return HoldResult.HELD;
             });
         } catch (DataIntegrityViolationException e) {

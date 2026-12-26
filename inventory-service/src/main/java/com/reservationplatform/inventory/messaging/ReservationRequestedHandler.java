@@ -6,7 +6,7 @@ import com.reservationplatform.common.event.EventEnvelope;
 import com.reservationplatform.common.event.EventEnvelopeCodec;
 import com.reservationplatform.common.inbox.IdempotentConsumer;
 import com.reservationplatform.common.outbox.OutboxWriter;
-import com.reservationplatform.inventory.hold.ConditionalUpdateHoldStrategy;
+import com.reservationplatform.inventory.hold.HoldStrategy;
 import com.reservationplatform.inventory.hold.HoldResult;
 
 /**
@@ -25,13 +25,13 @@ import com.reservationplatform.inventory.hold.HoldResult;
  */
 public class ReservationRequestedHandler {
 
-    private final ConditionalUpdateHoldStrategy hold;
+    private final HoldStrategy hold;
     private final OutboxWriter outbox;
     private final IdempotentConsumer inbox;
     private final TransactionTemplate tx;
     private final EventEnvelopeCodec codec;
 
-    public ReservationRequestedHandler(ConditionalUpdateHoldStrategy hold, OutboxWriter outbox,
+    public ReservationRequestedHandler(HoldStrategy hold, OutboxWriter outbox,
                                        IdempotentConsumer inbox, TransactionTemplate tx, EventEnvelopeCodec codec) {
         this.hold = hold;
         this.outbox = outbox;

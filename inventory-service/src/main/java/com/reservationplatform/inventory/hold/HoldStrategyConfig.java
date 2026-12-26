@@ -6,6 +6,7 @@ import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -15,11 +16,13 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.reservationplatform.inventory.guard.GuardedHoldStrategy;
+
 /**
  * Builds all three hold strategies and picks the one the HTTP API uses.
  *
  * <p>All three always exist as beans so tests and the demo can run them side by side in one
- * application. The {@code @Primary} bean is the one injected wherever a plain
+ * application. The fixed one is used behind the Redis capacity guard (Phase 4, {@link GuardedHoldStrategy}). The {@code @Primary} bean is the one injected wherever a plain
  * {@link HoldStrategy} is asked for (the controller).
  */
 @Configuration
@@ -38,17 +41,17 @@ public class HoldStrategyConfig {
     @Bean
     ConditionalUpdateHoldStrategy conditionalUpdateHoldStrategy(
             JdbcClient jdbc, PlatformTransactionManager txManager, Clock clock,
-            @Value("${inventory.hold.ttl:10m}") Duration holdTtl) {
+            @Value("${inventory.hold.ttl:10m}") Duration holdTtl, ApplicationEventPublisher events) {
         TransactionTemplate nested = new TransactionTemplate(txManager);
         nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
-        return new ConditionalUpdateHoldStrategy(jdbc, nested, clock, holdTtl);
+        return new ConditionalUpdateHoldStrategy(jdbc, nested, clock, holdTtl, events);
     }
 
     @Bean
     NaiveReadThenWriteHoldStrategy naiveReadThenWriteHoldStrategy(
             JdbcClient jdbc, TransactionTemplate tx, Clock clock,
-            @Value("${inventory.hold.ttl:10m}") Duration holdTtl) {
-        return new NaiveReadThenWriteHoldStrategy(jdbc, tx, clock, holdTtl);
+            @Value("${inventory.hold.ttl:10m}") Duration holdTtl, ApplicationEventPublisher events) {
+        return new NaiveReadThenWriteHoldStrategy(jdbc, tx, clock, holdTtl, events);
     }
 
     @Bean
@@ -64,7 +67,7 @@ public class HoldStrategyConfig {
     HoldStrategy activeHoldStrategy(
             @Value("${demo.naive.last-slot-race:false}") boolean naiveEnabled,
             @Value("${demo.experiment.redis-lock:false}") boolean redisLockEnabled,
-            ConditionalUpdateHoldStrategy fixed,
+            GuardedHoldStrategy fixed,
             NaiveReadThenWriteHoldStrategy naive,
             RedisLockHoldStrategy redisLock) {
         if (naiveEnabled && redisLockEnabled) {

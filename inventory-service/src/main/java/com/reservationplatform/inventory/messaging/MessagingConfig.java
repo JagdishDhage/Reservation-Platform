@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.reservationplatform.common.event.EventEnvelopeCodec;
 import com.reservationplatform.common.inbox.IdempotentConsumer;
 import com.reservationplatform.common.outbox.OutboxWriter;
-import com.reservationplatform.inventory.hold.ConditionalUpdateHoldStrategy;
+import com.reservationplatform.inventory.guard.GuardedHoldStrategy;
 import com.reservationplatform.inventory.slot.SlotRepository;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -21,7 +21,7 @@ public class MessagingConfig {
     private static final Logger log = LoggerFactory.getLogger(MessagingConfig.class);
 
     @Bean
-    ReservationRequestedHandler reservationRequestedHandler(ConditionalUpdateHoldStrategy hold, OutboxWriter outbox,
+    ReservationRequestedHandler reservationRequestedHandler(GuardedHoldStrategy hold, OutboxWriter outbox,
                                                             IdempotentConsumer inbox, TransactionTemplate tx,
                                                             EventEnvelopeCodec codec) {
         return new ReservationRequestedHandler(hold, outbox, inbox, tx, codec);

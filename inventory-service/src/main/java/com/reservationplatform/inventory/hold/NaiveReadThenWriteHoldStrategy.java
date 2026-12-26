@@ -7,8 +7,11 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import com.reservationplatform.inventory.slot.SlotSeatsChanged;
 
 /**
  * NAIVE, DELIBERATELY BROKEN. Kept to demonstrate failure mode 4. Enabled only with
@@ -32,12 +35,15 @@ public class NaiveReadThenWriteHoldStrategy implements HoldStrategy {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Duration holdTtl;
+    private final ApplicationEventPublisher events;
 
-    public NaiveReadThenWriteHoldStrategy(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Duration holdTtl) {
+    public NaiveReadThenWriteHoldStrategy(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Duration holdTtl,
+                                          ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
         this.holdTtl = holdTtl;
+        this.events = events;
     }
 
     @Override
@@ -78,6 +84,7 @@ public class NaiveReadThenWriteHoldStrategy implements HoldStrategy {
                     .param("slotId", slotId)
                     .param("expiresAt", Instant.now(clock).plus(holdTtl).atOffset(ZoneOffset.UTC))
                     .update();
+            events.publishEvent(new SlotSeatsChanged(slotId, -1));
             return HoldResult.HELD;
         });
     }

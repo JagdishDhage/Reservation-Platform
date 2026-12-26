@@ -22,10 +22,12 @@ spring:
       auto-offset-reset: earliest
   data:
     redis:
-      # Used ONLY by the Redis lock experiment (demo.experiment.redis-lock). Lettuce connects
-      # lazily, so with the experiment off, the service never opens a Redis connection.
+      # Phase 4: the slot cache and the capacity guard (both helpers, never the truth), plus the
+      # Phase 1 lock experiment. Short timeouts: if Redis is slow, give up and use Postgres.
       host: localhost
       port: 6379
+      timeout: 500ms
+      connect-timeout: 500ms
   mvc:
     problemdetails:
       # Validation errors come back as RFC 9457 problem JSON, like our own errors.
@@ -39,6 +41,13 @@ inventory:
       # The safety net for seats the saga failed to release (Phase 3).
       interval: 5s
       batch-size: 100
+  cache:
+    # Fixed cache: how long a request waits for another request's rebuild before reading Postgres.
+    max-wait-for-rebuild: 500ms
+  capacity-guard:
+    reconcile:
+      # Postgres overwrites the Redis counters this often, so a wrong counter cannot last.
+      interval: 10s
   chaos:
     # Share of ReleaseSlot commands that fail (0 to 1). Used to make compensation fail.
     release-fail-rate: 0
@@ -55,6 +64,8 @@ demo:
     last-slot-race: false
     # true = consumer applies every delivery (no inbox). Duplicates emit duplicate events.
     duplicate-delivery: false
+    # true = plain cache-aside with a fixed TTL. An expiring hot key stampedes Postgres.
+    cache-stampede: false
   experiment:
     # true = naive hold wrapped in a Redis lock. Shows why a lock is not enough. Demo only.
     redis-lock: false

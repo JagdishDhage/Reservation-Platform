@@ -5,14 +5,18 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.reservationplatform.inventory.cache.SlotViewCache;
+
 /** Create, read and release. Holding a seat is done by a {@code HoldStrategy}. */
 @Service
 public class SlotService {
 
     private final SlotRepository slots;
+    private final SlotViewCache cache;
 
-    public SlotService(SlotRepository slots) {
+    public SlotService(SlotRepository slots, SlotViewCache cache) {
         this.slots = slots;
+        this.cache = cache;
     }
 
     @Transactional
@@ -22,9 +26,9 @@ public class SlotService {
         return new SlotView(id, capacity, capacity, 0);
     }
 
-    @Transactional(readOnly = true)
+    /** Through the cache (Redis job 2); Postgres when the cache misses or Redis is down. */
     public SlotView get(UUID id) {
-        return slots.findById(id).orElseThrow(() -> new SlotNotFoundException(id));
+        return cache.get(id).orElseThrow(() -> new SlotNotFoundException(id));
     }
 
     /**
