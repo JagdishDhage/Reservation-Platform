@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.reservationplatform.reservation.idempotency.IdempotencyConflictException;
 import com.reservationplatform.reservation.reservation.ReservationService.ReservationNotFoundException;
+import com.reservationplatform.reservation.saga.IllegalTransitionException;
+import com.reservationplatform.reservation.saga.SagaOrchestrator;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -31,11 +33,13 @@ public class ReservationController {
     private static final int MAX_KEY_LENGTH = 100;
 
     private final ReservationService service;
+    private final SagaOrchestrator saga;
     private final boolean naiveDoubleSubmit;
 
-    public ReservationController(ReservationService service,
+    public ReservationController(ReservationService service, SagaOrchestrator saga,
                                  @Value("${demo.naive.double-submit:false}") boolean naiveDoubleSubmit) {
         this.service = service;
+        this.saga = saga;
         this.naiveDoubleSubmit = naiveDoubleSubmit;
     }
 
@@ -69,6 +73,18 @@ public class ReservationController {
         return service.get(id);
     }
 
+    /**
+     * Operator action: retry the compensation of a COMPENSATION_FAILED reservation (after fixing
+     * whatever made inventory fail). 409 for any other status. No auth yet: the gateway adds it in
+     * Phase 4, and this endpoint must stay behind it.
+     */
+    @PostMapping("/{id}/compensation/replay")
+    public ReservationView replayCompensation(@PathVariable UUID id) {
+        service.get(id); // 404 if unknown
+        saga.replayCompensation(id);
+        return service.get(id);
+    }
+
     private static void requireValidKey(String key) {
         if (key == null || key.isBlank() || key.length() > MAX_KEY_LENGTH) {
             throw new MissingIdempotencyKeyException();
@@ -94,6 +110,11 @@ public class ReservationController {
     @ExceptionHandler(ReservationNotFoundException.class)
     ProblemDetail notFound(ReservationNotFoundException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(IllegalTransitionException.class)
+    ProblemDetail illegalTransition(IllegalTransitionException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
     @ExceptionHandler(SimulatedCrashException.class)

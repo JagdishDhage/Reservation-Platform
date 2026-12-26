@@ -48,8 +48,20 @@ outbox:
     batch-size: 100
 
 # Failure-mode switches (CLAUDE.md rule 6). All false = the FIXED behaviour.
+saga:
+  compensation:
+    # ReleaseSlot retries (Phase 3): attempt n waits min(initial * multiplier^(n-1), max-backoff)
+    # for SlotReleased. After max-attempts: COMPENSATION_FAILED + a record on reservation.events.dlq.
+    poll-interval: 500ms
+    initial-backoff: 1s
+    multiplier: 2
+    max-backoff: 30s
+    max-attempts: 5
+
 demo:
   naive:
+    # true = a failed payment does NOT release its seat (no compensation). Leaks capacity.
+    saga-compensation: false
     # true = save, then kafka.send() (no outbox). Loses events on a crash in between.
     dual-write: false
     # true = ignore Idempotency-Key. A retried POST creates a second reservation.
