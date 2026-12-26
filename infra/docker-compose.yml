@@ -118,6 +118,8 @@ services:
       # Failure-mode switches. Spring maps DEMO_NAIVE_LASTSLOTRACE to demo.naive.last-slot-race
       # (env var names drop the dashes). `make load-last-slot-race` flips it; default is FIXED.
       DEMO_NAIVE_LASTSLOTRACE: ${DEMO_NAIVE_LASTSLOTRACE:-false}
+      # Share of ReleaseSlot commands that fail inside inventory (0 to 1).
+      INVENTORY_CHAOS_RELEASEFAILRATE: ${INVENTORY_CHAOS_RELEASEFAILRATE:-0}
     ports: ["8081:8081"]
     healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
@@ -136,6 +138,7 @@ services:
       # Failure-mode switches (dashes dropped in env var names). Default = FIXED.
       DEMO_NAIVE_DUALWRITE: ${DEMO_NAIVE_DUALWRITE:-false}
       DEMO_NAIVE_DOUBLESUBMIT: ${DEMO_NAIVE_DOUBLESUBMIT:-false}
+      DEMO_NAIVE_SAGACOMPENSATION: ${DEMO_NAIVE_SAGACOMPENSATION:-false}
       # Set to false to stop the outbox publisher (used to demo a crash before publishing).
       OUTBOX_PUBLISHER_SCHEDULINGENABLED: ${OUTBOX_PUBLISHER_SCHEDULINGENABLED:-true}
     ports: ["8082:8082"]
@@ -150,10 +153,16 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-payment:5432/payment
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      # Fake provider chaos switches (Phase 3). Default: approve everything, instantly.
+      FAIL_RATE: ${FAIL_RATE:-0}
+      LATENCY_MS: ${LATENCY_MS:-0}
+      FAIL_FIRST_N: ${FAIL_FIRST_N:-0}
     ports: ["8083:8083"]
     healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8083/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-payment: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
 
   notification-service:
     <<: *service

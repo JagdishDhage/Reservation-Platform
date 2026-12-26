@@ -16,7 +16,7 @@ endif
 # 000 = nothing is listening on that port. "-" in front: keep going if one service fails.
 HEALTH := curl -s -w " [HTTP %{http_code}]\n"
 
-.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery
+.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery demo-saga-compensation demo-saga-compensation-run
 
 help:
 	@echo make build: compile and package all modules (skips tests)
@@ -32,6 +32,7 @@ help:
 	@echo make demo-dual-write: 100 reservations with crashes, naive save-then-send vs outbox
 	@echo make demo-double-submit: 50 parallel requests, one Idempotency-Key, naive vs fixed
 	@echo make demo-duplicate-delivery: one event handled 100 times, naive consumer vs inbox
+	@echo make demo-saga-compensation: 1000 reservations, 30%% payment failures, on the real stack, naive then fixed
 
 build:
 	$(MVN) package -DskipTests
@@ -105,3 +106,19 @@ demo-double-submit:
 
 demo-duplicate-delivery:
 	$(DEMO) -pl inventory-service -Dtest=DuplicateDeliveryDemo
+
+# ---- Failure mode 5: saga compensation ------------------------------------------------
+
+# The chaos run uses the REAL stack (inventory + reservation + payment over Redpanda), not
+# Testcontainers: it is the one place all three services run the saga together. It restarts the
+# stack with the fake provider declining 30% of charges, first with compensation switched off
+# (naive), then on (fixed), and prints status counts, invariant samples and leaked seats.
+demo-saga-compensation: build
+	@$(MAKE) --no-print-directory demo-saga-compensation-run NAIVE=true MODE=naive
+	@$(MAKE) --no-print-directory demo-saga-compensation-run NAIVE=false MODE=fixed
+
+demo-saga-compensation-run: export DEMO_NAIVE_SAGACOMPENSATION = $(NAIVE)
+demo-saga-compensation-run: export FAIL_RATE = 0.3
+demo-saga-compensation-run:
+	$(COMPOSE) up -d --build --wait
+	$(DEMO) -pl reservation-service -Dtest=SagaCompensationDemo -Dsaga.demo.mode=$(MODE)
