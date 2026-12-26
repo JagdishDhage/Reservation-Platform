@@ -80,7 +80,10 @@ class PaymentFlowTest {
         }
 
         await().atMost(Duration.ofSeconds(20)).until(() -> isProcessed(request.eventId()));
-        assertThat(outcomesFor(reservationId, 50, Duration.ofSeconds(3))).hasSize(1);
+        outcomesFor(reservationId, 1); // the answer reaches the topic
+        // Every answer goes through the outbox, so its rows are the complete list of answers sent.
+        // (Reading the topic for "no second answer" would depend on how long we wait.)
+        assertThat(outboxAnswers(reservationId)).as("answers written").isEqualTo(1);
         assertThat(paymentRows(reservationId)).isEqualTo(1);
         assertThat(provider.chargeCount() - chargesBefore).as("provider charges").isEqualTo(1);
     }
@@ -134,6 +137,11 @@ class PaymentFlowTest {
     private List<EventEnvelope> outcomesFor(UUID reservationId, int expected, Duration maxWait) {
         return TopicReader.read(redpanda.getBootstrapServers(), Topics.PAYMENT_EVENTS,
                 event -> reservationId.equals(event.aggregateId()), expected, maxWait);
+    }
+
+    private int outboxAnswers(UUID reservationId) {
+        return jdbc.sql("SELECT count(*) FROM outbox WHERE aggregate_id = :id")
+                .param("id", reservationId).query(Integer.class).single();
     }
 
     private int paymentRows(UUID reservationId) {
