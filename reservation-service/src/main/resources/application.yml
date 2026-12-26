@@ -1,6 +1,5 @@
-# Defaults target the docker-compose Postgres published on localhost:5434, so the
-# service can be started from the IDE after `make infra-up`. Inside docker-compose the
-# same keys are overridden by env vars (SPRING_DATASOURCE_URL etc.).
+# Defaults target the docker-compose infrastructure published on localhost, so the service can
+# be started from the IDE after `make infra-up`. Inside docker-compose, env vars override them.
 spring:
   application:
     name: reservation-service
@@ -10,6 +9,54 @@ spring:
     url: jdbc:postgresql://localhost:5434/reservation
     username: reservation
     password: reservation
+  kafka:
+    bootstrap-servers: localhost:19092
+    producer:
+      # Wait for the broker to fully persist each record before it counts as sent. The outbox
+      # marks a row published only after this acknowledgement.
+      acks: all
+      properties:
+        # The producer de-duplicates its own internal retries, so a network blip does not write
+        # the same record twice (duplicates from outbox resends are handled by the inbox).
+        enable.idempotence: true
+    consumer:
+      group-id: reservation-service
+      # A brand-new consumer group starts from the oldest event, so nothing is skipped.
+      auto-offset-reset: earliest
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      # Fail fast: if Redis hangs, idempotency falls back to Postgres in 0.5 s, not after 60 s.
+      timeout: 500ms
+      connect-timeout: 500ms
+  mvc:
+    problemdetails:
+      enabled: true
+
+idempotency:
+  # How long the IN_PROGRESS marker lives if the first request dies without cleaning up.
+  in-progress-ttl: 30s
+  # How long a stored response is replayed for retries with the same key.
+  response-ttl: 24h
+  # How long a concurrent duplicate waits for the first request's response.
+  max-wait-for-in-flight: 5s
+
+outbox:
+  publisher:
+    interval: 100ms
+    batch-size: 100
+
+# Failure-mode switches (CLAUDE.md rule 6). All false = the FIXED behaviour.
+demo:
+  naive:
+    # true = save, then kafka.send() (no outbox). Loses events on a crash in between.
+    dual-write: false
+    # true = ignore Idempotency-Key. A retried POST creates a second reservation.
+    double-submit: false
+  failpoint:
+    # Fraction of naive dual-write requests that "crash" between commit and send (0.0 to 1.0).
+    dual-write-crash-rate: 0.0
 
 server:
   port: 8082
@@ -18,10 +65,15 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        # metrics: read outbox.publish.lag and outbox.pending at /actuator/metrics/<name>.
+        include: health,metrics
   endpoint:
     health:
-      # Shows each component's UP/DOWN (db, diskSpace) but no details such as the JDBC URL.
       show-components: always
       probes:
         enabled: true
+  health:
+    redis:
+      # Redis is an accelerator here, not a dependency: without it, idempotency still holds via
+      # the Postgres unique constraint. So a Redis outage must not mark this service DOWN.
+      enabled: false

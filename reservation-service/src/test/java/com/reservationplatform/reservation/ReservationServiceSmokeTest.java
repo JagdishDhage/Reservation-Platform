@@ -13,29 +13,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * Phase 0 smoke test: the service boots against a REAL Postgres 16 (no H2, no mocks),
  * Flyway applies its migrations, and /actuator/health reports UP.
  *
- * <p>{@code @ServiceConnection} points the app's DataSource at the container, replacing the
- * localhost URL in application.yml. Nothing else in the app knows it is under test.
+ * <p>The containers come from {@link ReservationTestcontainers}; {@code @ServiceConnection} points the app at
+ * them instead of the localhost URLs in application.yml.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
+@Import(ReservationTestcontainers.class)
 class ReservationServiceSmokeTest {
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
-            .withDatabaseName("reservation")
-            .withUsername("reservation")
-            .withPassword("reservation");
 
     @Autowired
     JdbcClient jdbc;
