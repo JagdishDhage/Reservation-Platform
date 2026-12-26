@@ -60,22 +60,58 @@ class ReservationApiTest {
         assertThat(get("/reservations/" + UUID.randomUUID()).statusCode()).isEqualTo(404);
     }
 
+    /** The gateway forwards the JWT's user as X-User-Id: a different userId in the body is refused. */
+    @Test
+    void userIdInBodyMustMatchTheGatewaysUserHeader() throws Exception {
+        UUID caller = UUID.randomUUID();
+
+        assertThat(post("key-" + UUID.randomUUID(), bodyFor(UUID.randomUUID()), caller).statusCode()).isEqualTo(403);
+        assertThat(post("key-" + UUID.randomUUID(), bodyFor(caller), caller).statusCode()).isEqualTo(202);
+    }
+
+    @Test
+    void onlyTheOwnerCanReadAReservationThroughTheGateway() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String id = json.readTree(post("key-" + UUID.randomUUID(), bodyFor(owner), owner).body()).get("id").asString();
+
+        assertThat(get("/reservations/" + id, owner).statusCode()).isEqualTo(200);
+        assertThat(get("/reservations/" + id, UUID.randomUUID()).statusCode()).isEqualTo(404);
+    }
+
     private static String validBody() {
-        return "{\"userId\":\"" + UUID.randomUUID() + "\",\"slotId\":\"" + UUID.randomUUID() + "\",\"amountCents\":2500}";
+        return bodyFor(UUID.randomUUID());
+    }
+
+    private static String bodyFor(UUID userId) {
+        return "{\"userId\":\"" + userId + "\",\"slotId\":\"" + UUID.randomUUID() + "\",\"amountCents\":2500}";
     }
 
     private HttpResponse<String> post(String key, String body) throws Exception {
+        return post(key, body, null);
+    }
+
+    private HttpResponse<String> post(String key, String body, UUID callerId) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/reservations"))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         if (key != null) {
             request.header("Idempotency-Key", key);
         }
+        if (callerId != null) {
+            request.header("X-User-Id", callerId.toString());
+        }
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> get(String path) throws Exception {
-        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).build(),
-                HttpResponse.BodyHandlers.ofString());
+        return get(path, null);
+    }
+
+    private HttpResponse<String> get(String path, UUID callerId) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
+        if (callerId != null) {
+            request.header("X-User-Id", callerId.toString());
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 }

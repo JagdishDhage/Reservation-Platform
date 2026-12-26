@@ -43,7 +43,14 @@ public class ReservationController {
         this.naiveDoubleSubmit = naiveDoubleSubmit;
     }
 
-    /** userId comes in the body until the gateway supplies it from the JWT (Phase 4). */
+    /**
+     * The gateway sets X-User-Id from the verified JWT (and strips any copy the client sent).
+     * userId stays in the body so the service can still be called directly inside the network
+     * (tests, demos); when both are present they must match.
+     */
+    static final String USER_ID_HEADER = "X-User-Id";
+
+    /** See {@link #USER_ID_HEADER} for how userId and the header relate. */
     public record CreateReservationRequest(@NotNull UUID userId, @NotNull UUID slotId,
                                            @NotNull @Positive @Max(10_000_000) Long amountCents) {
     }
@@ -55,7 +62,11 @@ public class ReservationController {
     @PostMapping
     public ResponseEntity<ReservationView> create(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = USER_ID_HEADER, required = false) UUID callerId,
             @Valid @RequestBody CreateReservationRequest request) {
+        if (callerId != null && !callerId.equals(request.userId())) {
+            throw new NotYourReservationException("userId in the body is not the logged-in user");
+        }
         NewReservation reservation = new NewReservation(request.userId(), request.slotId(), request.amountCents(),
                 idempotencyKey);
         ReservationView view;
@@ -68,15 +79,24 @@ public class ReservationController {
         return ResponseEntity.accepted().location(URI.create("/reservations/" + view.id())).body(view);
     }
 
+    /**
+     * Through the gateway, only the owner can read a reservation. Someone else's id answers 404,
+     * not 403, so the API does not confirm which reservation ids exist.
+     */
     @GetMapping("/{id}")
-    public ReservationView get(@PathVariable UUID id) {
-        return service.get(id);
+    public ReservationView get(@PathVariable UUID id,
+                               @RequestHeader(value = USER_ID_HEADER, required = false) UUID callerId) {
+        ReservationView view = service.get(id);
+        if (callerId != null && !callerId.equals(view.userId())) {
+            throw new ReservationNotFoundException(id);
+        }
+        return view;
     }
 
     /**
      * Operator action: retry the compensation of a COMPENSATION_FAILED reservation (after fixing
-     * whatever made inventory fail). 409 for any other status. No auth yet: the gateway adds it in
-     * Phase 4, and this endpoint must stay behind it.
+     * whatever made inventory fail). 409 for any other status. The gateway refuses this path for
+     * every user (403), so it is reachable only from inside the network, by an operator.
      */
     @PostMapping("/{id}/compensation/replay")
     public ReservationView replayCompensation(@PathVariable UUID id) {
@@ -95,6 +115,17 @@ public class ReservationController {
         MissingIdempotencyKeyException() {
             super("Header Idempotency-Key is required (1 to " + MAX_KEY_LENGTH + " characters)");
         }
+    }
+
+    static class NotYourReservationException extends RuntimeException {
+        NotYourReservationException(String message) {
+            super(message);
+        }
+    }
+
+    @ExceptionHandler(NotYourReservationException.class)
+    ProblemDetail forbidden(NotYourReservationException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
     }
 
     @ExceptionHandler(MissingIdempotencyKeyException.class)
