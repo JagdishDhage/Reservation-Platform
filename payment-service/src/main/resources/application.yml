@@ -10,6 +10,29 @@ spring:
     url: jdbc:postgresql://localhost:5435/payment
     username: payment
     password: payment
+  kafka:
+    bootstrap-servers: localhost:19092
+    producer:
+      # The outbox marks an event published only after the broker fully persisted it.
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: payment-service
+      auto-offset-reset: earliest
+
+payment:
+  provider:
+    # Chaos switches (Phase 3). Plain env var names, as the demos set them: FAIL_RATE=0.3 etc.
+    # All zero = a provider that approves everything, instantly.
+    fail-rate: ${FAIL_RATE:0}
+    latency-ms: ${LATENCY_MS:0}
+    fail-first-n: ${FAIL_FIRST_N:0}
+
+outbox:
+  publisher:
+    interval: 100ms
+    batch-size: 100
 
 server:
   port: 8083
@@ -18,7 +41,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        # metrics: read outbox.publish.lag and outbox.pending at /actuator/metrics/<name>.
+        include: health,metrics
   endpoint:
     health:
       # Shows each component's UP/DOWN (db, diskSpace) but no details such as the JDBC URL.

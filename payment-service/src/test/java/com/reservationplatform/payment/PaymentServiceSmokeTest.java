@@ -13,29 +13,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * Phase 0 smoke test: the service boots against a REAL Postgres 16 (no H2, no mocks),
  * Flyway applies its migrations, and /actuator/health reports UP.
  *
- * <p>{@code @ServiceConnection} points the app's DataSource at the container, replacing the
- * localhost URL in application.yml. Nothing else in the app knows it is under test.
+ * <p>{@link PaymentTestcontainers} points the DataSource and Kafka at real containers, replacing
+ * the localhost URLs in application.yml. Nothing else in the app knows it is under test.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
+@Import(PaymentTestcontainers.class)
 class PaymentServiceSmokeTest {
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
-            .withDatabaseName("payment")
-            .withUsername("payment")
-            .withPassword("payment");
 
     @Autowired
     JdbcClient jdbc;
@@ -60,7 +50,7 @@ class PaymentServiceSmokeTest {
                         """)
                 .query(String.class).list();
 
-        assertThat(tables).contains("outbox", "processed_message", "flyway_schema_history");
+        assertThat(tables).contains("outbox", "processed_message", "payment", "flyway_schema_history");
     }
 
     @Test
