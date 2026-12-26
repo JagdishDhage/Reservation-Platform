@@ -18,6 +18,8 @@ Boot 4 support.
    decided in one place, the Spring Boot BOM, and no module pins its own versions.
 2. **Java 25 and Spring Boot 4.1.0.** Phase 0 checked the BOM: Boot 4.1.0 manages every library
    needed up to Phase 3, so no downgrade is needed.
+   *Superseded in Phase 4 by ADR 0006:* the repo moved to Boot 4.2.1, because no Spring Cloud
+   release targets Boot 4.1. The table below is the Phase 0 state.
 
    | Library | Version from Boot 4.1.0 BOM | Used from |
    |---|---|---|

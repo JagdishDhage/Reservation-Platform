@@ -12,7 +12,8 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.0</version>
+        <!-- 4.2, not CLAUDE.md's 4.1: no Spring Cloud release targets Boot 4.1 (ADR 0006). -->
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
@@ -34,6 +35,10 @@
     <properties>
         <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- The Spring Cloud release train built and tested against Boot 4.2 (ADR 0006). -->
+        <spring-cloud.version>2026.0.1</spring-cloud.version>
+        <!-- Not in the Boot BOM. bucket4j_jdk17-* = the build for Java 17+. -->
+        <bucket4j.version>8.23.0</bucket4j.version>
     </properties>
 
     <dependencyManagement>
@@ -42,6 +47,23 @@
                 <groupId>com.reservationplatform</groupId>
                 <artifactId>common</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.bucket4j</groupId>
+                <artifactId>bucket4j_jdk17-core</artifactId>
+                <version>${bucket4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.bucket4j</groupId>
+                <artifactId>bucket4j_jdk17-lettuce</artifactId>
+                <version>${bucket4j.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
