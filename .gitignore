@@ -16,3 +16,6 @@ Thumbs.db
 
 # Local env overrides
 .env
+
+# Phase 7: AWS subset key, ids and generated secrets (infra/aws/launch.sh, deploy.sh)
+infra/aws/.state/

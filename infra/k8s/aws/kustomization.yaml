@@ -1,0 +1,89 @@
+# The AWS subset: ONE free-tier EC2 instance (1 GiB RAM, x86) running k3s.
+# Only gateway + reservation-service, with their own Postgres and Redis INSIDE k3s (there is no
+# docker-compose on that machine). Deployed by infra/aws/deploy.sh; see infra/aws/README.md.
+#
+# What does NOT run here, on purpose (it does not fit in 1 GiB): inventory, payment and
+# notification services, Redpanda, three of the four Postgres, Grafana. So:
+#   - POST /reservations works (JWT, rate limit, Idempotency-Key, row + outbox row in ONE transaction)
+#     and answers 202; the reservation stays PENDING. Its outbox row stays unpublished: no broker.
+#   - The availability pre-check finds no inventory-service and takes the Phase 5 fallback
+#     (accept, the hold decides later), so requests do not fail because inventory is missing.
+#   - GET /slots/** has no backend: 5xx. Only /auth/** and /reservations/** are part of the demo.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: reservation-platform
+
+resources:
+  - namespace.yaml
+  - postgres-reservation.yaml
+  - redis.yaml
+  - ../services/gateway
+  - ../services/reservation-service
+
+configMapGenerator:
+  - name: platform-config
+    literals:
+      # Small heaps: k3s itself needs about half of the 1 GiB. Swap (setup-instance.sh) absorbs the rest.
+      - JAVA_TOOL_OPTIONS=-Xmx160m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+      # No Grafana here: switch trace and metric export off instead of logging failures.
+      - MANAGEMENT_TRACING_EXPORT_ENABLED=false
+      - MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED=false
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=logstash
+      - SPRING_DATA_REDIS_HOST=redis
+      # No broker on this box, so every Kafka client is switched off instead of left retrying. (A
+      # first test left them on: they retried thousands of times a second, flooded the log and used
+      # half a CPU core.) Listeners never start, topics are not created, the outbox publisher does
+      # not run: outbox rows simply wait in Postgres, which is what the outbox is for.
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+      - SPRING_KAFKA_LISTENER_AUTO_STARTUP=false
+      - SPRING_KAFKA_ADMIN_AUTO_CREATE=false
+      # The one client left is the admin client behind the DLQ depth gauge (Phase 5). Without a
+      # broker it re-bootstraps in a tight loop; this makes it wait up to a minute between tries.
+      - SPRING_KAFKA_PROPERTIES_METADATA_RECOVERY_STRATEGY=none
+      - SPRING_KAFKA_PROPERTIES_RECONNECT_BACKOFF_MS=1000
+      - SPRING_KAFKA_PROPERTIES_RECONNECT_BACKOFF_MAX_MS=60000
+  - name: gateway-config
+    literals:
+      - INVENTORY_URI=http://inventory-service:8081
+      - RESERVATION_URI=http://reservation-service:8082
+      - RATELIMIT_PER_USER_REQUESTS=20
+      - RATELIMIT_PER_IP_REQUESTS=100
+  - name: reservation-service-config
+    literals:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-reservation:5432/reservation
+      - RESERVATION_INVENTORY_BASEURL=http://inventory-service:8081
+      # The Phase 2 switch that stops the outbox publisher (used to demo a crash before publishing).
+      - OUTBOX_PUBLISHER_SCHEDULINGENABLED=false
+
+# No Secrets here: a public box must not use the dev passwords, and real ones must not be committed.
+# infra/aws/deploy.sh creates gateway-secrets, reservation-service-secrets and
+# postgres-reservation-secrets on the instance with `kubectl create secret`, from random values
+# generated on your machine (kept in infra/aws/.state, which git ignores).
+
+patches:
+  # One copy of each and smaller memory limits. Rolling updates still surge one extra pod; on this
+  # box that briefly needs swap.
+  - target:
+      kind: Deployment
+      name: gateway
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 100m, memory: 300Mi }, limits: { cpu: "2", memory: 300Mi } }
+  - target:
+      kind: Deployment
+      name: reservation-service
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 100m, memory: 350Mi }, limits: { cpu: "2", memory: 350Mi } }
+      # A slow box: allow 4 minutes to start instead of 2.
+      - op: replace
+        path: /spec/template/spec/containers/0/startupProbe/failureThreshold
+        value: 120

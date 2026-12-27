@@ -1,0 +1,66 @@
+# reservation-service's own Postgres, inside k3s (the AWS box has no docker-compose).
+# A StatefulSet, not a Deployment: it gives the pod a stable name and keeps its volume (the
+# PersistentVolumeClaim below) across restarts. k3s' built-in local-path provisioner creates the
+# volume as a folder on the instance's disk. One replica: this is a demo, not a replicated database.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-reservation
+  labels:
+    app.kubernetes.io/name: postgres-reservation
+spec:
+  serviceName: postgres-reservation
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres-reservation
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres-reservation
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: postgres-reservation-secrets
+          env:
+            # A subfolder: the volume's root contains lost+found on some disks, and initdb refuses it.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          # Small settings for a 1 GiB machine.
+          args: ["-c", "shared_buffers=32MB", "-c", "max_connections=30"]
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-reservation
+spec:
+  selector:
+    app.kubernetes.io/name: postgres-reservation
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

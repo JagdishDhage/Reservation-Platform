@@ -48,3 +48,32 @@ jobs:
         with:
           name: surefire-reports
           path: "**/target/surefire-reports/"
+
+  # Phase 7: the 5 service images (multi-stage Dockerfile: Maven runs inside the build) and the
+  # Kubernetes manifests. Images are built and checked, not pushed: k3d and the AWS script load
+  # them straight from the local Docker, so no registry is involved.
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the 5 images
+        run: docker compose -f infra/docker-compose.yml build gateway inventory-service reservation-service payment-service notification-service
+
+      - name: Images run as the non-root user 10001
+        run: |
+          for m in gateway inventory-service reservation-service payment-service notification-service; do
+            uid=$(docker run --rm --entrypoint id "reservation-platform/$m:dev" -u)
+            echo "$m: uid $uid"
+            test "$uid" = "10001"
+          done
+          docker images "reservation-platform/*"
+
+      # kubectl ships with GitHub's ubuntu runners; `kustomize` renders without a cluster.
+      - name: Kubernetes manifests render (local, local-naive, aws)
+        run: |
+          for env in local local-naive aws; do
+            kubectl kustomize "infra/k8s/$env" > "/tmp/$env.yaml"
+            echo "$env: $(grep -c '^kind:' "/tmp/$env.yaml") objects"
+          done
