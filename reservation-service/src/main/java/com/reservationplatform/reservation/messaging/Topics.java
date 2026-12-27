@@ -19,8 +19,9 @@ public class Topics {
     public static final String INVENTORY_EVENTS = "inventory.events";
     public static final String PAYMENT_EVENTS = "payment.events";
     /**
-     * Where a compensation that gave up is parked for a human (Phase 3). The generic .retry/.dlq
-     * handling for poison messages on every topic arrives with Phase 5.
+     * Where a compensation that gave up is parked for a human (Phase 3). Since Phase 5, inventory
+     * and payment also park poison messages from reservation.events here (common/deadletter);
+     * those carry an x-original-topic header, the saga's records do not.
      */
     public static final String RESERVATION_EVENTS_DLQ = "reservation.events.dlq";
 

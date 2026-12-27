@@ -51,6 +51,9 @@ inventory:
   chaos:
     # Share of ReleaseSlot commands that fail (0 to 1). Used to make compensation fail.
     release-fail-rate: 0
+    # Extra latency (ms) on GET /slots/{id}/availability, failure mode 8. Also settable at runtime:
+    # PUT /internal/chaos/availability-latency {"ms": 5000}
+    availability-latency-ms: 0
 
 outbox:
   publisher:
@@ -58,6 +61,14 @@ outbox:
     batch-size: 100
 
 # Failure-mode switches (CLAUDE.md rule 6). All false = the FIXED behaviour.
+messaging:
+  retry:
+    # Phase 5 (failure mode 7): a record that fails is tried 4 times in total (1 delivery + 3
+    # retries via reservation.events.retry after 1 s, 2 s, 4 s), then parked on reservation.events.dlq.
+    max-attempts: 4
+    initial-backoff: 1s
+    max-backoff: 30s
+
 demo:
   naive:
     # true = read-then-write hold. Oversells under concurrency. Demo only.
@@ -66,6 +77,8 @@ demo:
     duplicate-delivery: false
     # true = plain cache-aside with a fixed TTL. An expiring hot key stampedes Postgres.
     cache-stampede: false
+    # true = a failing message is retried in place forever. One poison message blocks its partition.
+    poison-message: false
   experiment:
     # true = naive hold wrapped in a Redis lock. Shows why a lock is not enough. Demo only.
     redis-lock: false

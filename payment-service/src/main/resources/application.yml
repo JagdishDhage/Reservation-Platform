@@ -49,3 +49,16 @@ management:
       show-components: always
       probes:
         enabled: true
+
+messaging:
+  retry:
+    # Phase 5: 4 tries (1 delivery + retries after 1 s, 2 s, 4 s via reservation.events.retry),
+    # then reservation.events.dlq.
+    max-attempts: 4
+    initial-backoff: 1s
+    max-backoff: 30s
+
+demo:
+  naive:
+    # true = a failing message is retried in place forever. One poison message blocks its partition.
+    poison-message: false

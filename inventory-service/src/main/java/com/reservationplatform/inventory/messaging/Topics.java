@@ -15,7 +15,7 @@ public class Topics {
     public static final String RESERVATION_EVENTS = "reservation.events";
     public static final String INVENTORY_EVENTS = "inventory.events";
 
-    private static final int PARTITIONS = 3;
+    static final int PARTITIONS = 3;
 
     @Bean
     NewTopic reservationEventsTopic() {

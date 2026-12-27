@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.reservationplatform.inventory.chaos.AvailabilityLatency;
 import com.reservationplatform.inventory.hold.HoldResult;
 import com.reservationplatform.inventory.hold.HoldStrategy;
 
@@ -30,10 +31,16 @@ public class SlotController {
 
     private final SlotService slots;
     private final HoldStrategy holdStrategy;
+    private final AvailabilityLatency chaosLatency;
 
-    public SlotController(SlotService slots, HoldStrategy holdStrategy) {
+    public SlotController(SlotService slots, HoldStrategy holdStrategy, AvailabilityLatency chaosLatency) {
         this.slots = slots;
         this.holdStrategy = holdStrategy;
+        this.chaosLatency = chaosLatency;
+    }
+
+    /** Small answer for reservation's pre-check (Phase 5). A hint, not a promise: holds decide. */
+    public record Availability(UUID slotId, int available) {
     }
 
     public record CreateSlotRequest(@NotNull @Positive @Max(100_000) Integer capacity) {
@@ -57,6 +64,16 @@ public class SlotController {
     @GetMapping("/{id}")
     public SlotView get(@PathVariable UUID id) {
         return slots.get(id);
+    }
+
+    /**
+     * Called by reservation-service before it accepts a request (the one synchronous call between
+     * services). Served from the slot cache. The chaos switch can make it slow (failure mode 8).
+     */
+    @GetMapping("/{id}/availability")
+    public Availability availability(@PathVariable UUID id) {
+        chaosLatency.apply();
+        return new Availability(id, slots.get(id).available());
     }
 
     /**

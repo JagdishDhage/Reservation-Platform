@@ -1,6 +1,9 @@
 package com.reservationplatform.reservation.saga;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
+
+import com.reservationplatform.common.deadletter.RetryTopicGate;
 
 import com.reservationplatform.common.event.EventEnvelope;
 import com.reservationplatform.common.event.EventEnvelopeCodec;
@@ -14,16 +17,33 @@ import com.reservationplatform.reservation.messaging.Topics;
  */
 public class SagaEventsListener {
 
+    static final String GROUP = "reservation-service";
+
     private final EventEnvelopeCodec codec;
     private final SagaOrchestrator orchestrator;
+    private final RetryTopicGate retryGate;
 
-    public SagaEventsListener(EventEnvelopeCodec codec, SagaOrchestrator orchestrator) {
+    public SagaEventsListener(EventEnvelopeCodec codec, SagaOrchestrator orchestrator, RetryTopicGate retryGate) {
         this.codec = codec;
         this.orchestrator = orchestrator;
+        this.retryGate = retryGate;
     }
 
-    @KafkaListener(topics = {Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS}, groupId = "reservation-service")
+    @KafkaListener(topics = {Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS}, groupId = GROUP)
     public void onMessage(String json) {
+        handle(json);
+    }
+
+    /** Phase 5: second chances after a failure (backoff, then {@code <topic>.dlq}). */
+    @KafkaListener(topics = {Topics.INVENTORY_EVENTS + ".retry", Topics.PAYMENT_EVENTS + ".retry"},
+            groupId = GROUP + "-retry")
+    public void onRetry(ConsumerRecord<String, String> record) throws InterruptedException {
+        if (retryGate.admit(record)) {
+            handle(record.value());
+        }
+    }
+
+    private void handle(String json) {
         EventEnvelope event = codec.fromJson(json);
         SagaTrigger trigger = switch (event.type()) {
             case Events.SLOT_HELD -> SagaTrigger.SLOT_HELD;
