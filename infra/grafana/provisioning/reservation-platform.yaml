@@ -1,0 +1,14 @@
+# Phase 6: tells the Grafana inside grafana/otel-lgtm to load our dashboards from the mounted
+# folder (see the lgtm service in infra/docker-compose.yml). Edits in the UI are not saved back:
+# change the JSON files in infra/grafana/dashboards/ and restart lgtm.
+apiVersion: 1
+
+providers:
+  - name: "Reservation Platform"
+    folder: "Reservation Platform"
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/reservation-platform-dashboards
+      foldersFromFilesStructure: false

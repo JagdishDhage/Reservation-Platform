@@ -94,7 +94,7 @@ public class StampedeProtectedSlotViewCache implements SlotViewCache {
         long deadline = System.nanoTime() + maxWait.toNanos();
         while (System.nanoTime() < deadline) {
             sleep();
-            SlotViewStore.Lookup cached = store.read(slotId);
+            SlotViewStore.Lookup cached = store.peek(slotId);
             if (cached.hit()) {
                 return decode(cached.value());
             }

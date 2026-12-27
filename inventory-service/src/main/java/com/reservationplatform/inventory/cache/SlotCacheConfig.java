@@ -24,8 +24,8 @@ public class SlotCacheConfig {
     private static final Logger log = LoggerFactory.getLogger(SlotCacheConfig.class);
 
     @Bean
-    SlotViewStore slotViewStore(StringRedisTemplate redis) {
-        return new SlotViewStore(redis);
+    SlotViewStore slotViewStore(StringRedisTemplate redis, MeterRegistry meters) {
+        return new SlotViewStore(redis, meters);
     }
 
     /** Every Postgres read made to answer GET /slots/{id}. The stampede demo counts this. */

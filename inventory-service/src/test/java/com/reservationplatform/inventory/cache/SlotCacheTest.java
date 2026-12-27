@@ -132,7 +132,7 @@ class SlotCacheTest {
         SlotView slot = slots.create(4);
         StringRedisTemplate down = UnreachableRedis.template();
         Counter loads = new SimpleMeterRegistry().counter("loads");
-        SlotViewCache cacheWithoutRedis = new StampedeProtectedSlotViewCache(new SlotViewStore(down), down, repository,
+        SlotViewCache cacheWithoutRedis = new StampedeProtectedSlotViewCache(new SlotViewStore(down, new SimpleMeterRegistry()), down, repository,
                 loads, Duration.ofMillis(500));
 
         Optional<SlotView> view = cacheWithoutRedis.get(slot.id());

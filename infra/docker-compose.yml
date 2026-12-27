@@ -21,6 +21,10 @@ x-service: &service
   environment: &service-env
     # Small heap: 5 JVMs plus infrastructure have to fit on a laptop.
     JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -Xss512k
+    # Phase 6: traces and metrics to Grafana LGTM (OTLP over HTTP), JSON log lines on stdout
+    # (logstash format: traceId, spanId and reservationId are fields of every line).
+    OTLP_ENDPOINT: http://lgtm:4318
+    LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash
   deploy:
     resources:
       limits:
@@ -88,6 +92,10 @@ services:
   lgtm:
     image: grafana/otel-lgtm:0.44.0
     ports: ["3000:3000", "4317:4317", "4318:4318"]
+    # Phase 6: our two dashboards (saga overview, resilience), provisioned next to the image's own.
+    volumes:
+      - ./grafana/provisioning/reservation-platform.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/reservation-platform.yaml:ro
+      - ./grafana/dashboards:/otel-lgtm/reservation-platform-dashboards:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:3000/api/health || exit 1"]
       interval: 10s
@@ -182,7 +190,10 @@ services:
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-notification:5432/notification
+      # Phase 6: consumes the final reservation events.
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
     ports: ["8084:8084"]
     healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8084/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-notification: { condition: service_healthy }
+      redpanda: { condition: service_healthy }

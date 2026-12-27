@@ -13,6 +13,9 @@ import com.reservationplatform.inventory.slot.SlotView;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+
 /**
  * The Redis side of the slot cache: keys, JSON, and "Redis is down" handling in ONE place.
  * Every Redis error is caught and logged, and the caller treats it as "no cache": a Redis outage
@@ -26,9 +29,27 @@ class SlotViewStore {
 
     private final StringRedisTemplate redis;
     private final JsonMapper json = JsonMapper.builder().build();
+    private final Counter hits;
+    private final Counter misses;
+    private final Counter unavailable;
 
-    SlotViewStore(StringRedisTemplate redis) {
+    /**
+     * Phase 6: {@code slot.view.cache.lookups{result}} counts each request's first look into Redis
+     * (hit, miss, or Redis unavailable). Hit ratio = hit / all. Waiting readers re-checking during
+     * a rebuild use {@link #peek} and are not counted, so a stampede does not inflate the misses.
+     */
+    SlotViewStore(StringRedisTemplate redis, MeterRegistry meters) {
         this.redis = redis;
+        this.hits = lookups(meters, "hit");
+        this.misses = lookups(meters, "miss");
+        this.unavailable = lookups(meters, "unavailable");
+    }
+
+    private static Counter lookups(MeterRegistry meters, String result) {
+        return Counter.builder("slot.view.cache.lookups")
+                .description("First cache lookup per GET /slots/{id}, by result")
+                .tag("result", result)
+                .register(meters);
     }
 
     static String key(UUID slotId) {
@@ -37,6 +58,13 @@ class SlotViewStore {
 
     /** The cached value (JSON or MISSING), null on a miss, or {@link Lookup#UNAVAILABLE} if Redis failed. */
     Lookup read(UUID slotId) {
+        Lookup lookup = peek(slotId);
+        (lookup.hit() ? hits : lookup.available() ? misses : unavailable).increment();
+        return lookup;
+    }
+
+    /** Like {@link #read}, but not counted in the hit ratio (for re-checks while waiting). */
+    Lookup peek(UUID slotId) {
         try {
             String value = redis.opsForValue().get(key(slotId));
             return value == null ? Lookup.MISS : new Lookup(value, true);

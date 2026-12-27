@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -18,6 +19,7 @@ import com.reservationplatform.common.outbox.OutboxWriter;
 import com.reservationplatform.reservation.availability.SlotAvailability;
 import com.reservationplatform.reservation.idempotency.IdempotencyGuard;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -28,6 +30,11 @@ import tools.jackson.databind.json.JsonMapper;
 public class ReservationConfig {
 
     private static final Logger log = LoggerFactory.getLogger(ReservationConfig.class);
+
+    @Bean
+    ReservationStatusMetrics reservationStatusMetrics(JdbcClient jdbc, MeterRegistry meters) {
+        return new ReservationStatusMetrics(jdbc, meters);
+    }
 
     @Bean
     OutboxReservationCreator outboxReservationCreator(ReservationRepository reservations, OutboxWriter outbox,
