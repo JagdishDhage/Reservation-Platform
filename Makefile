@@ -16,7 +16,7 @@ endif
 # 000 = nothing is listening on that port. "-" in front: keep going if one service fails.
 HEALTH := curl -s -w " [HTTP %{http_code}]\n"
 
-.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery demo-saga-compensation demo-saga-compensation-run demo-cache-stampede demo-redis-down demo-redis-down-run demo-poison-message replay-dlq demo-cascading-failure demo-cascading-failure-run
+.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery demo-saga-compensation demo-saga-compensation-run demo-cache-stampede demo-redis-down demo-redis-down-run demo-poison-message replay-dlq demo-cascading-failure demo-cascading-failure-run demo-tracing-drill demo-tracing-drill-run demo-tracing-drill-reset
 
 help:
 	@echo make build: compile and package all modules (skips tests)
@@ -38,6 +38,8 @@ help:
 	@echo make demo-poison-message: 100 good events + 1 poison on one partition, naive retry-forever vs retry topic + DLQ
 	@echo make replay-dlq DLQ=topic ARGS=...: republish selected DLQ records, e.g. ARGS="--group inventory-service --dry-run"
 	@echo make demo-cascading-failure: k6 through the gateway while inventory gets 5 s slower, naive vs Resilience4j
+	@echo make demo-tracing-drill: payment-service gets 2 s slower; reservations through the gateway; prints the slow span and where to find it in Grafana
+	@echo make demo-tracing-drill-reset: payment-service back to normal speed
 
 build:
 	$(MVN) package -DskipTests
@@ -179,3 +181,24 @@ demo-cascading-failure-run: export FAIL_RATE = 0
 demo-cascading-failure-run:
 	$(COMPOSE) up -d --build --wait
 	k6 run --quiet -e MODE=$(MODE) loadtest/cascading-failure.js
+
+# Phase 6, failure mode 9. Restarts payment-service with a 2 s delay in the fake provider, sends a
+# few reservations through the gateway, then reads their traces back from Tempo and prints the slow
+# span and where to look in Grafana (http://localhost:3000). payment-service STAYS slow, so a person
+# can do the drill by hand; demo-tracing-drill-reset makes it fast again.
+demo-tracing-drill: build
+	@$(MAKE) --no-print-directory demo-tracing-drill-run
+
+demo-tracing-drill-run: export LATENCY_MS = 2000
+demo-tracing-drill-run: export FAIL_RATE = 0
+demo-tracing-drill-run: export DEMO_NAIVE_SAGACOMPENSATION = false
+# The script polls each reservation's status; the demo is not about rate limiting.
+demo-tracing-drill-run: export RATELIMIT_PER_USER_REQUESTS = 1000000
+demo-tracing-drill-run: export RATELIMIT_PER_IP_REQUESTS = 1000000
+demo-tracing-drill-run:
+	$(COMPOSE) up -d --build --wait
+	k6 run --quiet loadtest/tracing-drill.js
+
+demo-tracing-drill-reset: export LATENCY_MS = 0
+demo-tracing-drill-reset:
+	$(COMPOSE) up -d --wait payment-service

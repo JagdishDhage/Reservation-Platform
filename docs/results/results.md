@@ -29,7 +29,9 @@ Service containers are limited to 512 MB each, Hikari pool = 10 connections (def
 | 7 | poison-message | time blocked / messages parked | until the fix (20 s watched) / 0 | 0 s (poison moved to .retry) / 1 after 4 tries | 2026-12-27, `make demo-poison-message` |
 | 8 | cascading-failure | POST /reservations through the gateway, inventory +5 s: failed / slower than 2 s / p99 | 0% / 94.3% / 7484 ms | 0% / 0% / 511 ms | 2026-12-27, `make demo-cascading-failure` |
 | 8 | cascading-failure | GET /slots/{id} (never calls reservation) during that time: slower than 2 s / p99 | 12.9% / 2609 ms | 0% / 17 ms | 2026-12-27, `make demo-cascading-failure` |
-| 9 | tracing-drill | time to find slow span | NOT RUN | NOT RUN | |
+| 9 | tracing-drill | services / spans in one reservation's trace (5 traces) | n/a | 5 / 42 | 2026-12-27, `make demo-tracing-drill` |
+| 9 | tracing-drill | slow span found automatically (payment +2 s): payment.provider.charge, self time | n/a | 5 of 5 traces, 2001 ms | 2026-12-27, `make demo-tracing-drill` |
+| 9 | tracing-drill | time for a person to find the slow span using only Grafana | n/a | NOT RUN | owner, see `docs/results/tracing-drill.md` |
 | 10 | load-report | throughput, p50/p95/p99 | NOT RUN | NOT RUN | |
 
 ## 1. Dual write: detail (`make demo-dual-write`, 2026-12-26)
@@ -294,3 +296,21 @@ How to read it:
   the 500 ms timeout, paid only by the few calls made while the breaker was closed or half-open.
   Inventory received about 60 slow calls instead of about 1500, so slot reads were unaffected.
 - The breaker closed again 4 s after inventory healed, without anyone touching it.
+
+## 9. Tracing drill: detail (`make demo-tracing-drill`, 2026-12-27, one run each)
+
+Full write-up, steps for the human drill and its result table: `docs/results/tracing-drill.md`.
+5 reservations through the gateway, one per second; each trace read back from Tempo.
+
+| | Baseline (LATENCY_MS=0) | Payment LATENCY_MS=2000 |
+|---|---|---|
+| Spans / services per trace | 42 / 5 | 42 / 5 |
+| Saga decided after (gateway start to final status) | 292-440 ms | 2376-6279 ms |
+| Slowest span by self time | at most 37 ms, varies | `payment.provider.charge`, 2001 ms, 5 of 5 |
+
+How to read it:
+- One trace id covers all 5 services and all 5 outbox hops. There is no naive variant to
+  compare: without ADR 0009 the trace would simply stop at the first outbox.
+- With 2 s injected, the decision time grows by about 1 s per reservation: one arrives every
+  second, payment takes 2 s each and handles them one at a time, so a queue builds.
+- The human drill time is NOT RUN until the owner does it (CLAUDE.md rule 8).
