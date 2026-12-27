@@ -13,29 +13,20 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * Phase 0 smoke test: the service boots against a REAL Postgres 16 (no H2, no mocks),
+ * Phase 0 smoke test: the service boots against a REAL Postgres 16 (no H2, no mocks) and, since
+ * Phase 6, a real Redpanda,
  * Flyway applies its migrations, and /actuator/health reports UP.
  *
  * <p>{@code @ServiceConnection} points the app's DataSource at the container, replacing the
  * localhost URL in application.yml. Nothing else in the app knows it is under test.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
+@Import(NotificationTestcontainers.class)
 class NotificationServiceSmokeTest {
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
-            .withDatabaseName("notification")
-            .withUsername("notification")
-            .withPassword("notification");
 
     @Autowired
     JdbcClient jdbc;
@@ -61,7 +52,7 @@ class NotificationServiceSmokeTest {
                 .query(String.class).list();
 
         // Pure consumer: it never publishes, so an outbox here would be dead weight.
-        assertThat(tables).contains("processed_message", "flyway_schema_history");
+        assertThat(tables).contains("processed_message", "notification", "flyway_schema_history");
         assertThat(tables).doesNotContain("outbox");
     }
 

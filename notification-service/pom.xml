@@ -15,13 +15,27 @@
     <description>Pure consumer of final events; sends (logs) notifications.</description>
 
     <dependencies>
+        <!-- Idempotent-consumer helper, retry/DLQ routing (Phase 6: the notification consumer). -->
+        <dependency>
+            <groupId>com.reservationplatform</groupId>
+            <artifactId>common</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-kafka</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!-- Phase 6: traces, metrics over OTLP to grafana/otel-lgtm (Micrometer bridge, ADR 0009). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
         </dependency>
         <!-- Plain JDBC (JdbcClient), not JPA: the important statements in this project are
              hand-written SQL (conditional UPDATE, FOR UPDATE SKIP LOCKED). See ADR 0001. -->
@@ -62,6 +76,16 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-redpanda</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

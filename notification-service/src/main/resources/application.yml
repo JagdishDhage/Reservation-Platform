@@ -10,18 +10,71 @@ spring:
     url: jdbc:postgresql://localhost:5436/notification
     username: notification
     password: notification
+  kafka:
+    bootstrap-servers: localhost:19092
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+    producer:
+      # Used only by the retry/DLQ router.
+      acks: all
+      properties:
+        enable.idempotence: true
+    # Phase 6: continue the trace carried in each record's traceparent header.
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
 
 server:
   port: 8084
 
 management:
+  # Phase 6 (ADR 0009). Traces and metrics go to grafana/otel-lgtm over OTLP/HTTP. OTLP_ENDPOINT is
+  # http://lgtm:4318 inside docker-compose; the default fits a service started from the IDE.
+  # Tests export nothing: Spring Boot turns trace and metric export off in @SpringBootTest.
+  tracing:
+    sampling:
+      # Keep every trace. Fine for a demo; production would sample (e.g. 0.1) to cut cost.
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+  otlp:
+    metrics:
+      export:
+        url: ${OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+        # Push every 10 s (default 1 min) so dashboards react during a demo.
+        step: 10s
+  metrics:
+    distribution:
+      # Latency histograms, so Grafana can compute p50/p99 per service.
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,metrics
   endpoint:
     health:
       # Shows each component's UP/DOWN (db, diskSpace) but no details such as the JDBC URL.
       show-components: always
       probes:
         enabled: true
+
+logging:
+  # Phase 6: every line carries traceId, spanId and (where a reservation is being handled)
+  # reservationId. Plain text here; docker-compose switches the console to JSON (logstash
+  # format, same fields) with LOGGING_STRUCTURED_FORMAT_CONSOLE.
+  pattern:
+    correlation: "[%X{traceId:-},%X{spanId:-},%X{reservationId:-}] "
+
+messaging:
+  retry:
+    # Same policy as the other consumers (Phase 5): 4 tries, then reservation.events.dlq.
+    max-attempts: 4
+    initial-backoff: 1s
+    max-backoff: 30s
