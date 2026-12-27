@@ -2,6 +2,7 @@ package com.reservationplatform.common;
 
 import java.time.Duration;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -16,8 +17,12 @@ import com.reservationplatform.common.inbox.IdempotentConsumer;
 import com.reservationplatform.common.outbox.OutboxPublisher;
 import com.reservationplatform.common.outbox.OutboxPublisherScheduler;
 import com.reservationplatform.common.outbox.OutboxWriter;
+import com.reservationplatform.common.tracing.MicrometerTraceContext;
+import com.reservationplatform.common.tracing.TraceContext;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 
 /**
  * Wires the outbox and inbox helpers. A service opts in explicitly with
@@ -40,17 +45,28 @@ public class OutboxAndInboxConfiguration {
         return new EventEnvelopeCodec();
     }
 
+    /**
+     * Phase 6: with tracing on, the outbox carries the trace across its write-then-publish gap.
+     * Without a tracer (tests that do not enable tracing) it does nothing.
+     */
     @Bean
-    OutboxWriter outboxWriter(JdbcClient jdbc, EventEnvelopeCodec codec) {
-        return new OutboxWriter(jdbc, codec);
+    TraceContext traceContext(ObjectProvider<Tracer> tracer, ObjectProvider<Propagator> propagator) {
+        Tracer t = tracer.getIfAvailable();
+        Propagator p = propagator.getIfAvailable();
+        return t == null || p == null ? TraceContext.none() : new MicrometerTraceContext(t, p);
+    }
+
+    @Bean
+    OutboxWriter outboxWriter(JdbcClient jdbc, EventEnvelopeCodec codec, TraceContext traces) {
+        return new OutboxWriter(jdbc, codec, traces);
     }
 
     @Bean
     OutboxPublisher outboxPublisher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, String> kafka,
-                                    MeterRegistry meters,
+                                    MeterRegistry meters, TraceContext traces,
                                     @Value("${outbox.publisher.batch-size:100}") int batchSize,
                                     @Value("${outbox.publisher.send-timeout:10s}") Duration sendTimeout) {
-        return new OutboxPublisher(jdbc, tx, kafka, meters, batchSize, sendTimeout, () -> { });
+        return new OutboxPublisher(jdbc, tx, kafka, meters, batchSize, sendTimeout, () -> { }, traces);
     }
 
     @Bean

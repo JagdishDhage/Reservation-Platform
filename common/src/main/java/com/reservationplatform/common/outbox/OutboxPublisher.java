@@ -18,6 +18,9 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.reservationplatform.common.tracing.LogFields;
+import com.reservationplatform.common.tracing.TraceContext;
+
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -41,6 +44,9 @@ import io.micrometer.core.instrument.Timer;
  * <p>Guarantee: at least once. If the process dies after Kafka acknowledged but before the
  * transaction commits, the rows are still unpublished and get sent again next time. Consumers
  * deduplicate on eventId ({@code processed_message}), so a duplicate has no extra effect.
+ *
+ * <p>Tracing (Phase 6): each row's stored traceparent becomes the parent of the send, so the Kafka
+ * record carries the trace of the request or event that wrote the row, not a new one.
  */
 public class OutboxPublisher {
 
@@ -52,6 +58,7 @@ public class OutboxPublisher {
     private final int batchSize;
     private final Duration sendTimeout;
     private final Runnable afterBrokerAck;
+    private final TraceContext traces;
     private final Timer publishLag;
     private final Counter published;
     private final Counter failures;
@@ -62,6 +69,13 @@ public class OutboxPublisher {
      */
     public OutboxPublisher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, String> kafka,
                            MeterRegistry meters, int batchSize, Duration sendTimeout, Runnable afterBrokerAck) {
+        this(jdbc, tx, kafka, meters, batchSize, sendTimeout, afterBrokerAck, TraceContext.none());
+    }
+
+    public OutboxPublisher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, String> kafka,
+                           MeterRegistry meters, int batchSize, Duration sendTimeout, Runnable afterBrokerAck,
+                           TraceContext traces) {
+        this.traces = traces;
         this.jdbc = jdbc;
         this.tx = tx;
         this.kafka = kafka;
@@ -81,14 +95,16 @@ public class OutboxPublisher {
                 .register(meters);
     }
 
-    private record PendingRow(UUID id, UUID aggregateId, String topic, String envelope, Instant createdAt) {
+    private record PendingRow(UUID id, UUID aggregateId, String topic, String envelope, Instant createdAt,
+                              String traceparent) {
     }
 
     /** Publishes one batch. Returns how many rows were sent AND marked published. */
     public int publishPendingBatch() {
         Integer count = tx.execute(status -> {
             List<PendingRow> rows = jdbc.sql("""
-                            SELECT id, aggregate_id, topic, envelope::text AS envelope, created_at
+                            SELECT id, aggregate_id, topic, envelope::text AS envelope, created_at,
+                                   envelope->>'traceparent' AS traceparent
                             FROM outbox
                             WHERE published_at IS NULL
                             ORDER BY seq
@@ -101,7 +117,8 @@ public class OutboxPublisher {
                             rs.getObject("aggregate_id", UUID.class),
                             rs.getString("topic"),
                             rs.getString("envelope"),
-                            rs.getObject("created_at", OffsetDateTime.class).toInstant()))
+                            rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                            rs.getString("traceparent")))
                     .list();
             if (rows.isEmpty()) {
                 return 0;
@@ -110,7 +127,10 @@ public class OutboxPublisher {
             // Send the whole batch first (the producer pipelines them), then wait for acks in order.
             List<CompletableFuture<SendResult<String, String>>> sends = new ArrayList<>(rows.size());
             for (PendingRow row : rows) {
-                sends.add(kafka.send(row.topic(), row.aggregateId().toString(), row.envelope()));
+                try (var ignored = LogFields.reservation(row.aggregateId())) {
+                    sends.add(traces.callAsChildOf(row.traceparent(), "outbox publish",
+                            () -> kafka.send(row.topic(), row.aggregateId().toString(), row.envelope())));
+                }
             }
 
             int markedPublished = 0;

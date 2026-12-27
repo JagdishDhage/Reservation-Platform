@@ -36,6 +36,11 @@
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-core</artifactId>
         </dependency>
+        <!-- Phase 6: carry the trace across the outbox (API only; services add the OTel bridge). -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing</artifactId>
+        </dependency>
         <!-- Only for @ConditionalOnProperty on the outbox scheduler. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

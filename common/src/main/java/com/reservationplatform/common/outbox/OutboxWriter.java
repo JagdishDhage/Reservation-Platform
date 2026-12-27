@@ -7,6 +7,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import com.reservationplatform.common.event.EventEnvelope;
 import com.reservationplatform.common.event.EventEnvelopeCodec;
+import com.reservationplatform.common.tracing.TraceContext;
 
 /**
  * Writes an event into the {@code outbox} table, inside the caller's business transaction.
@@ -22,16 +23,26 @@ public class OutboxWriter {
 
     private final JdbcClient jdbc;
     private final EventEnvelopeCodec codec;
+    private final TraceContext traces;
 
     public OutboxWriter(JdbcClient jdbc, EventEnvelopeCodec codec) {
-        this.jdbc = jdbc;
-        this.codec = codec;
+        this(jdbc, codec, TraceContext.none());
     }
 
-    /** Builds a new envelope around {@code payload} (fresh eventId, now) and writes it. */
+    public OutboxWriter(JdbcClient jdbc, EventEnvelopeCodec codec, TraceContext traces) {
+        this.jdbc = jdbc;
+        this.codec = codec;
+        this.traces = traces;
+    }
+
+    /**
+     * Builds a new envelope around {@code payload} (fresh eventId, now) and writes it. The current
+     * span's traceparent goes into the envelope, so the publisher can continue the same trace
+     * later (Phase 6).
+     */
     public EventEnvelope append(String topic, String type, UUID aggregateId, Object payload) {
         EventEnvelope envelope = EventEnvelope.newEvent(
-                type, aggregateId, SCHEMA_VERSION, null, codec.mapper().valueToTree(payload));
+                type, aggregateId, SCHEMA_VERSION, traces.currentTraceparent(), codec.mapper().valueToTree(payload));
         write(topic, envelope);
         return envelope;
     }
