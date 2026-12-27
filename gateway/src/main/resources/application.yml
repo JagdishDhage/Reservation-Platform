@@ -3,6 +3,10 @@
 spring:
   application:
     name: gateway
+  lifecycle:
+    # Upper bound for the graceful shutdown. Kubernetes waits terminationGracePeriodSeconds (45 s)
+    # in total: preStop 10 s + this 20 s fit inside it.
+    timeout-per-shutdown-phase: 20s
   data:
     redis:
       host: localhost
@@ -57,6 +61,10 @@ ratelimit:
 
 server:
   port: 8080
+  # Phase 7: on SIGTERM (Kubernetes stopping the pod), stop taking new requests and let the ones in
+  # progress finish, for at most spring.lifecycle.timeout-per-shutdown-phase. This is Boot's
+  # default since 3.4; written out because the rolling-update demo depends on it.
+  shutdown: graceful
 
 management:
   # Phase 6 (ADR 0009). Traces and metrics go to grafana/otel-lgtm over OTLP/HTTP. OTLP_ENDPOINT is
@@ -92,6 +100,14 @@ management:
       show-components: always
       probes:
         enabled: true
+      # Phase 7: what Kubernetes asks (infra/k8s). Liveness = "is this JVM stuck? restart it" and
+      # readiness = "may I send you traffic?". The gateway has no database, and Redis stays out of
+      # both on purpose (see management.health.redis below): only the app's own state counts.
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState
   health:
     redis:
       # The gateway must keep serving when Redis is down (rate limiting fails open), so a Redis

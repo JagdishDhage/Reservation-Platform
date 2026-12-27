@@ -1,4 +1,16 @@
-# The service images only need the built jar. Sending the whole repo as build
-# context would be slow, so everything is excluded except the jars.
-*
-!*/target/*.jar
+# The image build compiles the code itself (infra/docker/service.Dockerfile, stage "build"), so
+# the context needs the Maven wrapper, the poms and the sources. Everything else stays out:
+# smaller context, faster builds, and no local build output or secrets copied into a layer.
+**/target/
+.git/
+.github/
+.idea/
+.vscode/
+*.iml
+docs/
+prompts/
+loadtest/
+infra/
+**/*.log
+.env
+.claude/

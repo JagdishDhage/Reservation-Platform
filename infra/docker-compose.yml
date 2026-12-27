@@ -106,6 +106,7 @@ services:
   gateway:
     <<: *service
     build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: gateway } }
+    image: reservation-platform/gateway:dev
     environment:
       <<: *service-env
       SPRING_DATA_REDIS_HOST: redis
@@ -117,7 +118,7 @@ services:
       RATELIMIT_PER_USER_REQUESTS: ${RATELIMIT_PER_USER_REQUESTS:-20}
       RATELIMIT_PER_IP_REQUESTS: ${RATELIMIT_PER_IP_REQUESTS:-100}
     ports: ["8080:8080"]
-    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8080/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    healthcheck: { test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     # Redis is not a startup dependency: the gateway starts without it (rate limiting fails open).
     depends_on:
       inventory-service: { condition: service_healthy }
@@ -126,6 +127,7 @@ services:
   inventory-service:
     <<: *service
     build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: inventory-service } }
+    image: reservation-platform/inventory-service:dev
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-inventory:5432/inventory
@@ -138,7 +140,7 @@ services:
       # Share of ReleaseSlot commands that fail inside inventory (0 to 1).
       INVENTORY_CHAOS_RELEASEFAILRATE: ${INVENTORY_CHAOS_RELEASEFAILRATE:-0}
     ports: ["8081:8081"]
-    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    healthcheck: { test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8081/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-inventory: { condition: service_healthy }
       redpanda: { condition: service_healthy }
@@ -146,6 +148,7 @@ services:
   reservation-service:
     <<: *service
     build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: reservation-service } }
+    image: reservation-platform/reservation-service:dev
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-reservation:5432/reservation
@@ -162,7 +165,7 @@ services:
       # Set to false to stop the outbox publisher (used to demo a crash before publishing).
       OUTBOX_PUBLISHER_SCHEDULINGENABLED: ${OUTBOX_PUBLISHER_SCHEDULINGENABLED:-true}
     ports: ["8082:8082"]
-    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    healthcheck: { test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8082/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-reservation: { condition: service_healthy }
       redpanda: { condition: service_healthy }
@@ -170,6 +173,7 @@ services:
   payment-service:
     <<: *service
     build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: payment-service } }
+    image: reservation-platform/payment-service:dev
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-payment:5432/payment
@@ -179,7 +183,7 @@ services:
       LATENCY_MS: ${LATENCY_MS:-0}
       FAIL_FIRST_N: ${FAIL_FIRST_N:-0}
     ports: ["8083:8083"]
-    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8083/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    healthcheck: { test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8083/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-payment: { condition: service_healthy }
       redpanda: { condition: service_healthy }
@@ -187,13 +191,14 @@ services:
   notification-service:
     <<: *service
     build: { context: .., dockerfile: infra/docker/service.Dockerfile, args: { MODULE: notification-service } }
+    image: reservation-platform/notification-service:dev
     environment:
       <<: *service-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-notification:5432/notification
       # Phase 6: consumes the final reservation events.
       SPRING_KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
     ports: ["8084:8084"]
-    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8084/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
+    healthcheck: { test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8084/actuator/health"], interval: 5s, timeout: 3s, retries: 30 }
     depends_on:
       postgres-notification: { condition: service_healthy }
       redpanda: { condition: service_healthy }
