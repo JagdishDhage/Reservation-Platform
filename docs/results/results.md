@@ -25,8 +25,10 @@ Service containers are limited to 512 MB each, Hikari pool = 10 connections (def
 | 6 | cache-stampede | read p99 during the expiry, Postgres slow, range over 3 rounds | 249-274 ms | 203-224 ms | 2026-12-27, `make demo-cache-stampede` |
 | - | redis-down | 5xx / failed requests while Redis stopped 15 s under traffic (gateway) | n/a | 0 of 1370 | 2026-12-27, `make demo-redis-down` |
 | - | redis-down | duplicate reservations per key / leaked seats after the run | n/a | 0 / 0 | 2026-12-27, `make demo-redis-down` |
-| 7 | poison-message | time blocked / messages parked | NOT RUN | NOT RUN | |
-| 8 | cascading-failure | gateway error rate, p99 | NOT RUN | NOT RUN | |
+| 7 | poison-message | good events behind one poison handled within 20 s (50 behind it, one partition) | 0 of 50 | 50 of 50 | 2026-12-27, `make demo-poison-message` |
+| 7 | poison-message | time blocked / messages parked | until the fix (20 s watched) / 0 | 0 s (poison moved to .retry) / 1 after 4 tries | 2026-12-27, `make demo-poison-message` |
+| 8 | cascading-failure | POST /reservations through the gateway, inventory +5 s: failed / slower than 2 s / p99 | 0% / 94.3% / 7484 ms | 0% / 0% / 511 ms | 2026-12-27, `make demo-cascading-failure` |
+| 8 | cascading-failure | GET /slots/{id} (never calls reservation) during that time: slower than 2 s / p99 | 12.9% / 2609 ms | 0% / 17 ms | 2026-12-27, `make demo-cascading-failure` |
 | 9 | tracing-drill | time to find slow span | NOT RUN | NOT RUN | |
 | 10 | load-report | throughput, p50/p95/p99 | NOT RUN | NOT RUN | |
 
@@ -227,3 +229,68 @@ How to read it:
 - The 8.6 s until rate limiting worked again is the Lettuce client's reconnect backoff.
 - Redis restarted empty (no persistence in compose), so the rate-limit buckets, cache entries,
   idempotency markers and guard counters were all gone. Correctness did not change.
+
+## 7. Poison message: detail (`make demo-poison-message`, 2026-12-27, one run per mode)
+
+Testcontainers (real Redpanda and Postgres), the real inventory consumer. 101 ReservationRequested
+events on ONE partition, the poison at position 51. The poison is a chosen event id that makes
+the handler throw (chaos switch `PoisonPill`, standing in for a consumer bug) until it is
+"cured" (the fix is deployed). Production retry settings: 4 tries, 1 s / 2 s / 4 s apart.
+Times are from the first send, so they include the consumer joining its group (about 3.5 s).
+
+| | Naive: retry in place forever | Fixed: `.retry` topic, then `.dlq` |
+|---|---|---|
+| events before the poison handled | 50 at 3.7 s | (all 100 good at 3.9 s) |
+| events behind the poison handled | 0 of 50 after 20 more seconds | 50 of 50, at 3.9 s with the rest |
+| poison | retried every second, blocking the partition | parked on `reservation.events.dlq` at 11.1 s, attempts 4 |
+| after the fix | all 101 handled 0.6 s after the cure | replay tool republished 1 record: 101 handled 0.5 s later |
+
+How to read it:
+- Naive: the partition's position stays on the bad record. Kafka delivers a partition in order,
+  so the 50 events behind it waited the whole time. In the system that means 50 reservations
+  stuck `PENDING` until someone ships a fix.
+- Fixed: the poison left the partition at once. The time between 3.9 s and 11.1 s is its three
+  retries (1 + 2 + 4 s of backoff). Nothing else waited for it.
+- Also checked by hand on the stack: one malformed record sent to `reservation.events` was parked
+  twice, once by inventory and once by payment, each with attempts 1 and
+  `EventSerializationException`, and `make replay-dlq ARGS="--group inventory-service --dry-run"`
+  selected only inventory's copy.
+
+## 8. Cascading failure: detail (`make demo-cascading-failure`, 2026-12-27, one run per mode)
+
+k6 on the host, through the gateway with JWTs (3 demo users, rate limits lifted). 50
+`POST /reservations` per second and 20 `GET /slots/{id}` per second for 75 s. Inventory's
+`GET /slots/{id}/availability` (the pre-check reservation makes) gets 5000 ms slower from 15 s to
+45 s. A request counts in the phase in which it started. "Failed" = not 202/200 within 10 s.
+"Slow" = answered, but after more than 2 s. Full tables: `loadtest/results/cascading-failure-*.md`.
+
+| Request | Phase | Naive: requests / failed / slow / p50 / p99 ms | Fixed: requests / failed / slow / p50 / p99 ms |
+|---|---|---|---|
+| POST /reservations | before (0-15 s) | 750 / 0% / 0% / 14 / 591 | 750 / 0% / 0% / 12 / 460 |
+| POST /reservations | during (15-45 s) | 1286 / 0% / 94.3% / 5526 / 7484 | 1500 / 0% / 0% / 8 / 511 |
+| POST /reservations | after (45-75 s) | 1500 / 0% / 0% / 12 / 72 | 1501 / 0% / 0% / 9 / 34 |
+| GET /slots/{id} | before | 300 / 0% / 0% / 4 / 17 | 300 / 0% / 0% / 4 / 14 |
+| GET /slots/{id} | during | 597 / 0% / 12.9% / 776 / 2609 | 600 / 0% / 0% / 4 / 17 |
+| GET /slots/{id} | after | 601 / 0% / 0% / 4 / 35 | 601 / 0% / 0% / 4 / 16 |
+
+Circuit breaker (fixed run), sampled once a second from reservation's metrics:
+CLOSED, then OPEN at 16 s (1 s after the slowdown began), HALF_OPEN at 21 s, OPEN at 22 s,
+HALF_OPEN at 32 s, OPEN at 33 s, HALF_OPEN at 43 s, OPEN at 44 s, and CLOSED at 49 s (4 s after
+the fix). Sampling once a second misses some short HALF_OPEN periods (one lasts only as long as
+its 3 trial calls). After the run, reservation's fallback counter read 1625 `breaker_open`,
+44 `call_failed` (timeouts) and 17 `bulkhead_full`.
+
+How to read it:
+- Naive: no request failed within 10 s, but 94% of reservations took over 2 s (median 5.5 s).
+  Reservation's 200 request threads were all waiting on inventory, so new requests queued.
+- The failure spread to a path that never touches reservation. `GET /slots/{id}` goes gateway
+  to inventory, and inventory's own threads were stuck in the slow availability calls: p99 rose
+  from 17 ms to 2.6 s.
+- Naive started only 1286 reservations during the slowdown, not 1500. k6 dropped the rest,
+  most likely because it could not start new VUs fast enough while requests piled up. They are
+  not counted as failures.
+- Fixed: the breaker opened after the first timeouts. From then on, reservations were accepted
+  without asking inventory (fallback = accept, ADR 0008), in milliseconds. The p99 of 511 ms is
+  the 500 ms timeout, paid only by the few calls made while the breaker was closed or half-open.
+  Inventory received about 60 slow calls instead of about 1500, so slot reads were unaffected.
+- The breaker closed again 4 s after inventory healed, without anyone touching it.

@@ -16,7 +16,7 @@ endif
 # 000 = nothing is listening on that port. "-" in front: keep going if one service fails.
 HEALTH := curl -s -w " [HTTP %{http_code}]\n"
 
-.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery demo-saga-compensation demo-saga-compensation-run demo-cache-stampede demo-redis-down demo-redis-down-run
+.PHONY: help build test up infra-up down logs ps health demo-last-slot-race load-last-slot-race load-last-slot-race-run demo-dual-write demo-double-submit demo-duplicate-delivery demo-saga-compensation demo-saga-compensation-run demo-cache-stampede demo-redis-down demo-redis-down-run demo-poison-message replay-dlq demo-cascading-failure demo-cascading-failure-run
 
 help:
 	@echo make build: compile and package all modules (skips tests)
@@ -35,6 +35,9 @@ help:
 	@echo make demo-saga-compensation: 1000 reservations, 30%% payment failures, on the real stack, naive then fixed
 	@echo make demo-cache-stampede: 1000 readers on an expiring hot key, Postgres loads naive vs fixed (Testcontainers)
 	@echo make demo-redis-down: traffic through the gateway while Redis is stopped and started, on the real stack
+	@echo make demo-poison-message: 100 good events + 1 poison on one partition, naive retry-forever vs retry topic + DLQ
+	@echo make replay-dlq DLQ=topic ARGS=...: republish selected DLQ records, e.g. ARGS="--group inventory-service --dry-run"
+	@echo make demo-cascading-failure: k6 through the gateway while inventory gets 5 s slower, naive vs Resilience4j
 
 build:
 	$(MVN) package -DskipTests
@@ -146,3 +149,33 @@ demo-redis-down-run: export DEMO_NAIVE_SAGACOMPENSATION = false
 demo-redis-down-run:
 	$(COMPOSE) up -d --build --wait
 	$(DEMO) -pl gateway -Dtest=RedisDownDemo
+
+# ---- Phase 5: poison message, DLQ replay, cascading failure ----------------------------
+
+# Failure mode 7. Testcontainers, no stack needed. Two runs: a consumer that retries in place
+# forever, then the retry topic + DLQ (and a replay after the "fix").
+demo-poison-message:
+	$(DEMO) -pl inventory-service -Dtest=PoisonMessageDemo -Dpoison.demo.mode=naive
+	$(DEMO) -pl inventory-service -Dtest=PoisonMessageDemo -Dpoison.demo.mode=fixed
+
+# Republish DLQ records to their original topic (against the running stack). Always try
+# --dry-run first. Selectors: --event-id <id>[,<id>], --group <consumer group>, --all.
+#   make replay-dlq DLQ=reservation.events.dlq ARGS="--group inventory-service --dry-run"
+DLQ ?= reservation.events.dlq
+replay-dlq:
+	$(MVN) -q -pl common compile exec:java -Dexec.mainClass=com.reservationplatform.common.deadletter.DlqReplayer "-Dexec.args=--dlq $(DLQ) $(ARGS)"
+
+# Failure mode 8. Real stack, k6 through the gateway. Rate limits are lifted so they do not hide
+# the effect. The k6 script makes inventory's availability endpoint 5 s slower after 15 s and
+# heals it after 45 s, while it keeps creating reservations and reading slots.
+demo-cascading-failure: build
+	@$(MAKE) --no-print-directory demo-cascading-failure-run NAIVE=true MODE=naive
+	@$(MAKE) --no-print-directory demo-cascading-failure-run NAIVE=false MODE=fixed
+
+demo-cascading-failure-run: export DEMO_NAIVE_CASCADINGFAILURE = $(NAIVE)
+demo-cascading-failure-run: export RATELIMIT_PER_USER_REQUESTS = 1000000
+demo-cascading-failure-run: export RATELIMIT_PER_IP_REQUESTS = 1000000
+demo-cascading-failure-run: export FAIL_RATE = 0
+demo-cascading-failure-run:
+	$(COMPOSE) up -d --build --wait
+	k6 run --quiet -e MODE=$(MODE) loadtest/cascading-failure.js
