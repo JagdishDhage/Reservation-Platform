@@ -58,8 +58,34 @@ saga:
     max-backoff: 30s
     max-attempts: 5
 
+reservation:
+  inventory:
+    # Phase 5: the availability pre-check, GET /slots/{id}/availability (compose sets the host).
+    base-url: http://localhost:8081
+    timeout: 500ms
+    bulkhead:
+      max-concurrent-calls: 20
+    breaker:
+      window: 20          # judge the last 20 calls
+      minimum-calls: 10   # ...once at least 10 were made
+      failure-rate: 50    # OPEN when 50% or more of them failed (a timeout is a failure)
+      open-for: 5s        # then make no call at all for 5 s, then try 3 calls (HALF_OPEN)
+      half-open-calls: 3
+
+messaging:
+  retry:
+    # Phase 5: a record that fails is tried 4 times (1 delivery + retries after 1 s, 2 s, 4 s via
+    # <topic>.retry), then parked on <topic>.dlq.
+    max-attempts: 4
+    initial-backoff: 1s
+    max-backoff: 30s
+
 demo:
   naive:
+    # true = availability pre-check with NO timeout, breaker or bulkhead. A slow inventory spreads.
+    cascading-failure: false
+    # true = a failing message is retried in place forever. One poison message blocks its partition.
+    poison-message: false
     # true = a failed payment does NOT release its seat (no compensation). Leaks capacity.
     saga-compensation: false
     # true = save, then kafka.send() (no outbox). Loses events on a crash in between.

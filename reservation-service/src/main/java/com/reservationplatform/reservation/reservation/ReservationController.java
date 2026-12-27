@@ -138,6 +138,11 @@ public class ReservationController {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
+    @ExceptionHandler(ReservationService.SlotSoldOutException.class)
+    ProblemDetail soldOut(ReservationService.SlotSoldOutException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
+
     @ExceptionHandler(ReservationNotFoundException.class)
     ProblemDetail notFound(ReservationNotFoundException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());

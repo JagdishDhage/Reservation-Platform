@@ -148,6 +148,9 @@ services:
       DEMO_NAIVE_DUALWRITE: ${DEMO_NAIVE_DUALWRITE:-false}
       DEMO_NAIVE_DOUBLESUBMIT: ${DEMO_NAIVE_DOUBLESUBMIT:-false}
       DEMO_NAIVE_SAGACOMPENSATION: ${DEMO_NAIVE_SAGACOMPENSATION:-false}
+      # Phase 5: the availability pre-check calls inventory over HTTP.
+      RESERVATION_INVENTORY_BASEURL: http://inventory-service:8081
+      DEMO_NAIVE_CASCADINGFAILURE: ${DEMO_NAIVE_CASCADINGFAILURE:-false}
       # Set to false to stop the outbox publisher (used to demo a crash before publishing).
       OUTBOX_PUBLISHER_SCHEDULINGENABLED: ${OUTBOX_PUBLISHER_SCHEDULINGENABLED:-true}
     ports: ["8082:8082"]

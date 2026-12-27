@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.reservationplatform.common.event.EventEnvelopeCodec;
 import com.reservationplatform.common.outbox.OutboxWriter;
+import com.reservationplatform.reservation.availability.SlotAvailability;
 import com.reservationplatform.reservation.idempotency.IdempotencyGuard;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -73,11 +74,11 @@ public class ReservationConfig {
 
     @Bean
     ReservationService reservationService(ReservationCreator creator, IdempotencyGuard idempotency,
-                                          ReservationRepository reservations,
+                                          ReservationRepository reservations, SlotAvailability availability,
                                           @Value("${demo.naive.double-submit:false}") boolean naiveDoubleSubmit) {
         if (naiveDoubleSubmit) {
             log.warn("DEMO MODE: naive double submit is active. Retried requests WILL create duplicate reservations.");
         }
-        return new ReservationService(creator, idempotency, reservations);
+        return new ReservationService(creator, idempotency, reservations, availability);
     }
 }

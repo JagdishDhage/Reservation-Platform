@@ -2,6 +2,7 @@ package com.reservationplatform.reservation.reservation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -12,8 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import com.reservationplatform.reservation.ReservationTestcontainers;
+import com.sun.net.httpserver.HttpServer;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -22,6 +26,38 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(ReservationTestcontainers.class)
 class ReservationApiTest {
+
+    /**
+     * A stand-in inventory for the availability pre-check (Phase 5): one slot id is sold out,
+     * every other slot is unknown (404), so those requests go through to the saga as before.
+     */
+    private static final UUID SOLD_OUT_SLOT = UUID.randomUUID();
+    private static final HttpServer INVENTORY = soldOutInventory();
+
+    @DynamicPropertySource
+    static void inventory(DynamicPropertyRegistry registry) {
+        registry.add("reservation.inventory.base-url", () -> "http://localhost:" + INVENTORY.getAddress().getPort());
+    }
+
+    private static HttpServer soldOutInventory() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+            server.createContext("/slots/", exchange -> {
+                boolean soldOut = exchange.getRequestURI().getPath().contains(SOLD_OUT_SLOT.toString());
+                byte[] body = ("{\"slotId\":\"" + SOLD_OUT_SLOT + "\",\"available\":0}").getBytes();
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(soldOut ? 200 : 404, soldOut ? body.length : -1);
+                if (soldOut) {
+                    exchange.getResponseBody().write(body);
+                }
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @Value("${local.server.port}")
     int port;
@@ -53,6 +89,13 @@ class ReservationApiTest {
     void invalidBodyIs400() throws Exception {
         assertThat(post("key-" + UUID.randomUUID(), "{\"userId\":\"" + UUID.randomUUID() + "\"}").statusCode())
                 .isEqualTo(400);
+    }
+
+    @Test
+    void aSoldOutSlotIsRefusedAtOnceWith409() throws Exception {
+        String body = "{\"userId\":\"" + UUID.randomUUID() + "\",\"slotId\":\"" + SOLD_OUT_SLOT + "\",\"amountCents\":2500}";
+
+        assertThat(post("key-" + UUID.randomUUID(), body).statusCode()).isEqualTo(409);
     }
 
     @Test
