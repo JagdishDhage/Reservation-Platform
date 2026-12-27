@@ -76,21 +76,25 @@ public class AvailabilityConfig {
                                       @Value("${reservation.inventory.base-url}") String baseUrl,
                                       @Value("${reservation.inventory.timeout:500ms}") Duration timeout,
                                       CircuitBreakerRegistry breakers, BulkheadRegistry bulkheads,
-                                      MeterRegistry meters) {
+                                      MeterRegistry meters, RestClient.Builder restClients) {
         if (naive) {
             log.warn("DEMO MODE: naive availability check. No timeout: a slow inventory WILL tie up reservation's threads.");
-            return new NaiveSlotAvailability(new InventoryHttpClient(restClient(baseUrl, null)));
+            return new NaiveSlotAvailability(new InventoryHttpClient(restClient(restClients, baseUrl, null)));
         }
         CircuitBreaker breaker = breakers.circuitBreaker(INVENTORY);
         breaker.getEventPublisher().onStateTransition(event -> log.warn("Circuit breaker '{}': {}",
                 event.getCircuitBreakerName(), event.getStateTransition()));
         Bulkhead bulkhead = bulkheads.bulkhead(INVENTORY);
-        return new ResilientSlotAvailability(new InventoryHttpClient(restClient(baseUrl, timeout)), bulkhead, breaker,
+        return new ResilientSlotAvailability(new InventoryHttpClient(restClient(restClients, baseUrl, timeout)), bulkhead, breaker,
                 meters);
     }
 
-    /** JDK HttpClient; {@code timeout == null} means none at all (the naive client). */
-    static RestClient restClient(String baseUrl, Duration timeout) {
+    /**
+     * JDK HttpClient; {@code timeout == null} means none at all (the naive client). Built from
+     * Spring's {@code RestClient.Builder} (Phase 6): that builder is observed, so each call gets a
+     * client span and sends the {@code traceparent} header to inventory-service.
+     */
+    static RestClient restClient(RestClient.Builder builder, String baseUrl, Duration timeout) {
         HttpClient.Builder http = HttpClient.newBuilder();
         if (timeout != null) {
             http.connectTimeout(timeout);
@@ -99,6 +103,6 @@ public class AvailabilityConfig {
         if (timeout != null) {
             factory.setReadTimeout(timeout);
         }
-        return RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+        return builder.clone().baseUrl(baseUrl).requestFactory(factory).build();
     }
 }

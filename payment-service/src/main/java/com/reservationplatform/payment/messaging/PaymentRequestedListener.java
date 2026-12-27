@@ -7,6 +7,7 @@ import com.reservationplatform.common.deadletter.RetryTopicGate;
 
 import com.reservationplatform.common.event.EventEnvelope;
 import com.reservationplatform.common.event.EventEnvelopeCodec;
+import com.reservationplatform.common.tracing.LogFields;
 
 /**
  * Consumes {@code reservation.events} and reacts only to {@code PaymentRequested}. The offset is
@@ -43,8 +44,11 @@ public class PaymentRequestedListener {
 
     private void handle(String json) {
         EventEnvelope event = codec.fromJson(json);
-        if (Events.PAYMENT_REQUESTED.equals(event.type())) {
-            handler.handle(event);
+        // Phase 6: log lines from here on carry this reservation's id (the topic key).
+        try (var ignored = LogFields.reservation(event.aggregateId())) {
+            if (Events.PAYMENT_REQUESTED.equals(event.type())) {
+                handler.handle(event);
+            }
         }
     }
 }

@@ -35,7 +35,8 @@ public final class EchoBackend {
                 String body = "{\"path\":\"" + exchange.getRequestURI().getPath() + "\","
                         + "\"userId\":" + quoted(exchange.getRequestHeaders().getFirst("X-User-Id")) + ","
                         + "\"userIdHeaders\":" + count(exchange.getRequestHeaders().get("X-User-Id")) + ","
-                        + "\"traceparent\":" + quoted(exchange.getRequestHeaders().getFirst("traceparent")) + "}";
+                        + "\"traceparent\":" + quoted(exchange.getRequestHeaders().getFirst("traceparent")) + ","
+                        + "\"traceparentCount\":" + exchange.getRequestHeaders().getOrDefault("traceparent", java.util.List.of()).size() + "}";
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, bytes.length);

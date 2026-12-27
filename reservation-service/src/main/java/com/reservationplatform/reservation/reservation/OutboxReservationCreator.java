@@ -2,9 +2,12 @@ package com.reservationplatform.reservation.reservation;
 
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.reservationplatform.common.outbox.OutboxWriter;
+import com.reservationplatform.common.tracing.LogFields;
 import com.reservationplatform.reservation.messaging.Events;
 import com.reservationplatform.reservation.messaging.Topics;
 
@@ -22,6 +25,8 @@ import com.reservationplatform.reservation.messaging.Topics;
  */
 public class OutboxReservationCreator implements ReservationCreator {
 
+    private static final Logger log = LoggerFactory.getLogger(OutboxReservationCreator.class);
+
     private final ReservationRepository reservations;
     private final OutboxWriter outbox;
     private final TransactionTemplate tx;
@@ -35,12 +40,15 @@ public class OutboxReservationCreator implements ReservationCreator {
     @Override
     public ReservationView create(NewReservation reservation) {
         UUID id = UUID.randomUUID();
-        tx.executeWithoutResult(status -> {
-            reservations.insertPending(id, reservation);
-            outbox.append(Topics.RESERVATION_EVENTS, Events.RESERVATION_REQUESTED, id,
-                    new Events.ReservationRequested(id, reservation.slotId(), reservation.userId(),
-                            reservation.amountCents()));
-        });
+        try (var ignored = LogFields.reservation(id)) {
+            tx.executeWithoutResult(status -> {
+                reservations.insertPending(id, reservation);
+                outbox.append(Topics.RESERVATION_EVENTS, Events.RESERVATION_REQUESTED, id,
+                        new Events.ReservationRequested(id, reservation.slotId(), reservation.userId(),
+                                reservation.amountCents()));
+            });
+            log.info("Reservation {} created (PENDING) for slot {}", id, reservation.slotId());
+        }
         return new ReservationView(id, reservation.userId(), reservation.slotId(), reservation.amountCents(),
                 ReservationStatus.PENDING);
     }

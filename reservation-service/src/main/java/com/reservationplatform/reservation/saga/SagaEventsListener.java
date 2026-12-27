@@ -7,6 +7,7 @@ import com.reservationplatform.common.deadletter.RetryTopicGate;
 
 import com.reservationplatform.common.event.EventEnvelope;
 import com.reservationplatform.common.event.EventEnvelopeCodec;
+import com.reservationplatform.common.tracing.LogFields;
 import com.reservationplatform.reservation.messaging.Events;
 import com.reservationplatform.reservation.messaging.Topics;
 
@@ -45,16 +46,19 @@ public class SagaEventsListener {
 
     private void handle(String json) {
         EventEnvelope event = codec.fromJson(json);
-        SagaTrigger trigger = switch (event.type()) {
-            case Events.SLOT_HELD -> SagaTrigger.SLOT_HELD;
-            case Events.SLOT_REJECTED -> SagaTrigger.SLOT_REJECTED;
-            case Events.SLOT_RELEASED -> SagaTrigger.SLOT_RELEASED;
-            case Events.PAYMENT_SUCCEEDED -> SagaTrigger.PAYMENT_SUCCEEDED;
-            case Events.PAYMENT_FAILED -> SagaTrigger.PAYMENT_FAILED;
-            default -> null;
-        };
-        if (trigger != null) {
-            orchestrator.onEvent(event, trigger);
+        // Phase 6: log lines from here on carry this reservation's id (the topic key).
+        try (var ignored = LogFields.reservation(event.aggregateId())) {
+            SagaTrigger trigger = switch (event.type()) {
+                case Events.SLOT_HELD -> SagaTrigger.SLOT_HELD;
+                case Events.SLOT_REJECTED -> SagaTrigger.SLOT_REJECTED;
+                case Events.SLOT_RELEASED -> SagaTrigger.SLOT_RELEASED;
+                case Events.PAYMENT_SUCCEEDED -> SagaTrigger.PAYMENT_SUCCEEDED;
+                case Events.PAYMENT_FAILED -> SagaTrigger.PAYMENT_FAILED;
+                default -> null;
+            };
+            if (trigger != null) {
+                orchestrator.onEvent(event, trigger);
+            }
         }
     }
 }

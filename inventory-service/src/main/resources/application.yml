@@ -12,6 +12,11 @@ spring:
     password: inventory
   kafka:
     bootstrap-servers: localhost:19092
+    # Phase 6: the producer writes the traceparent header, each listener continues that trace.
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
     producer:
       # The outbox marks an event published only after the broker fully persisted it.
       acks: all
@@ -89,6 +94,30 @@ server:
   port: 8081
 
 management:
+  # Phase 6 (ADR 0009). Traces and metrics go to grafana/otel-lgtm over OTLP/HTTP. OTLP_ENDPOINT is
+  # http://lgtm:4318 inside docker-compose; the default fits a service started from the IDE.
+  # Tests export nothing: Spring Boot turns trace and metric export off in @SpringBootTest.
+  tracing:
+    sampling:
+      # Keep every trace. Fine for a demo; production would sample (e.g. 0.1) to cut cost.
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+  otlp:
+    metrics:
+      export:
+        url: ${OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+        # Push every 10 s (default 1 min) so dashboards react during a demo.
+        step: 10s
+  metrics:
+    distribution:
+      # Latency histograms, so Grafana can compute p50/p99 per service.
+      percentiles-histogram:
+        http.server.requests: true
+        http.client.requests: true
   endpoints:
     web:
       exposure:
@@ -105,3 +134,10 @@ management:
       # Redis is not a dependency of the real hold path. If it counted towards health, a Redis
       # outage would mark inventory DOWN and take capacity offline for no reason.
       enabled: false
+
+logging:
+  # Phase 6: every line carries traceId, spanId and (where a reservation is being handled)
+  # reservationId. Plain text here; docker-compose switches the console to JSON (logstash
+  # format, same fields) with LOGGING_STRUCTURED_FORMAT_CONSOLE.
+  pattern:
+    correlation: "[%X{traceId:-},%X{spanId:-},%X{reservationId:-}] "

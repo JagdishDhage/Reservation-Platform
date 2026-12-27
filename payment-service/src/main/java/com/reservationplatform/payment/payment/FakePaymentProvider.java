@@ -7,6 +7,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+
 /**
  * Stands in for a card processor such as Stripe, with chaos switches for the demos:
  * <ul>
@@ -21,6 +24,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * protects the customer if payment-service crashes after charging but before committing, and then
  * handles the same request again. Real providers keep these keys for a limited time (Stripe: 24 h);
  * this fake keeps them in memory for the life of the process.
+ *
+ * <p>Phase 6: each call is an observation named {@code payment.provider.charge}. That gives a span
+ * of its own in the trace (so injected {@code LATENCY_MS} shows up as one long bar you can point
+ * at) and a timer metric of the same name.
  */
 public class FakePaymentProvider {
 
@@ -29,19 +36,30 @@ public class FakePaymentProvider {
     private final int failFirstN;
     private final AtomicInteger charges = new AtomicInteger();
     private final Map<UUID, ProviderResult> answersByKey = new ConcurrentHashMap<>();
+    private final ObservationRegistry observations;
 
     public FakePaymentProvider(double failRate, Duration latency, int failFirstN) {
+        this(failRate, latency, failFirstN, ObservationRegistry.NOOP);
+    }
+
+    public FakePaymentProvider(double failRate, Duration latency, int failFirstN, ObservationRegistry observations) {
         if (failRate < 0 || failRate > 1) {
             throw new IllegalArgumentException("FAIL_RATE must be between 0 and 1, was " + failRate);
         }
         this.failRate = failRate;
         this.latency = latency;
         this.failFirstN = failFirstN;
+        this.observations = observations;
     }
 
     public ProviderResult charge(UUID idempotencyKey, long amountCents) {
-        sleep(latency);
-        return answersByKey.computeIfAbsent(idempotencyKey, key -> decide(amountCents));
+        return Observation.createNotStarted("payment.provider.charge", observations)
+                .lowCardinalityKeyValue("provider", "fake")
+                .highCardinalityKeyValue("reservation.id", idempotencyKey.toString())
+                .observe(() -> {
+                    sleep(latency);
+                    return answersByKey.computeIfAbsent(idempotencyKey, key -> decide(amountCents));
+                });
     }
 
     /** How many distinct charges were attempted: repeats with a known key are not counted. */

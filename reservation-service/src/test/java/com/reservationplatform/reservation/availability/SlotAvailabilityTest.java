@@ -15,6 +15,7 @@ import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.client.RestClient;
 
 import com.reservationplatform.reservation.availability.SlotAvailability.Answer;
 
@@ -41,7 +42,7 @@ class SlotAvailabilityTest {
         breaker = config.circuitBreakerRegistry(meters, 20, 10, 50, Duration.ofSeconds(1), 3).circuitBreaker("inventory");
         Bulkhead bulkhead = config.bulkheadRegistry(meters, 20).bulkhead("inventory");
         resilient = new ResilientSlotAvailability(new InventoryHttpClient(
-                AvailabilityConfig.restClient(inventory.baseUrl(), Duration.ofMillis(500))), bulkhead, breaker, meters);
+                AvailabilityConfig.restClient(RestClient.builder(), inventory.baseUrl(), Duration.ofMillis(500))), bulkhead, breaker, meters);
     }
 
     @AfterEach
@@ -116,7 +117,7 @@ class SlotAvailabilityTest {
     @Test
     void theNaiveClientHasNoTimeoutAndWaitsAsLongAsInventoryTakes() {
         SlotAvailability naive = new NaiveSlotAvailability(new InventoryHttpClient(
-                AvailabilityConfig.restClient(inventory.baseUrl(), null)));
+                AvailabilityConfig.restClient(RestClient.builder(), inventory.baseUrl(), null)));
         inventory.slow(Duration.ofSeconds(2));
 
         long start = System.nanoTime();

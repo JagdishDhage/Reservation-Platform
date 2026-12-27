@@ -19,6 +19,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
+        <!-- RestClient.Builder bean (Boot 4 moved it to its own module). Phase 6: the builder Spring
+             provides is observed, so calls to inventory-service carry the trace. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.reservationplatform</groupId>
             <artifactId>common</artifactId>
@@ -40,6 +46,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!-- Phase 6: traces, metrics over OTLP to grafana/otel-lgtm (Micrometer bridge, ADR 0009). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
         </dependency>
         <!-- Phase 5: timeout + circuit breaker + bulkhead around the one HTTP call to inventory.
              Core modules only (no Spring wrapper), versions from the Spring Cloud BOM. -->

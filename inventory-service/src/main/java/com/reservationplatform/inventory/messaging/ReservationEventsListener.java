@@ -6,6 +6,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import com.reservationplatform.common.deadletter.RetryTopicGate;
 import com.reservationplatform.common.event.EventEnvelope;
 import com.reservationplatform.common.event.EventEnvelopeCodec;
+import com.reservationplatform.common.tracing.LogFields;
 
 /**
  * Consumes {@code reservation.events}: the orchestrator's requests and commands. Kafka commits the
@@ -55,19 +56,22 @@ public class ReservationEventsListener {
 
     private void handle(String json) {
         EventEnvelope event = codec.fromJson(json);
-        poisonPill.check(event);
-        switch (event.type()) {
-            case Events.RESERVATION_REQUESTED -> {
-                if (naive) {
-                    holdHandler.handleNaively(event);
-                } else {
-                    holdHandler.handle(event);
+        // Phase 6: log lines from here on carry this reservation's id (the topic key).
+        try (var ignored = LogFields.reservation(event.aggregateId())) {
+            poisonPill.check(event);
+            switch (event.type()) {
+                case Events.RESERVATION_REQUESTED -> {
+                    if (naive) {
+                        holdHandler.handleNaively(event);
+                    } else {
+                        holdHandler.handle(event);
+                    }
                 }
-            }
-            case Events.RELEASE_SLOT -> releaseHandler.handle(event);
-            case Events.RESERVATION_CONFIRMED -> confirmHandler.handle(event);
-            default -> {
-                // Not for inventory (e.g. PaymentRequested on the same topic).
+                case Events.RELEASE_SLOT -> releaseHandler.handle(event);
+                case Events.RESERVATION_CONFIRMED -> confirmHandler.handle(event);
+                default -> {
+                    // Not for inventory (e.g. PaymentRequested on the same topic).
+                }
             }
         }
     }

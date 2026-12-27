@@ -14,6 +14,7 @@ import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -29,6 +30,8 @@ import com.reservationplatform.gateway.GatewayTestcontainers;
 import tools.jackson.databind.JsonNode;
 
 /** Login, JWT checks, header forwarding, refresh-token rotation and the denylist, with a real Redis. */
+// Spring Boot turns tracing off in tests by default; this test is about trace propagation.
+@AutoConfigureTracing
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(GatewayTestcontainers.class)
 class AuthFlowTest {
@@ -98,15 +101,30 @@ class AuthFlowTest {
     }
 
     @Test
-    void startsATraceOrKeepsTheCallersTrace() throws Exception {
+    void startsATraceOrContinuesTheCallersTrace() throws Exception {
         String access = client.login("alice", "alice-demo-password").get("accessToken").asString();
 
-        JsonNode started = GatewayClient.json(client.get("/slots/s-1", access));
-        assertThat(started.get("traceparent").asString()).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-01");
+        // No traceparent from the caller: OpenTelemetry starts a trace at the gateway, the backend
+        // gets exactly one traceparent in it, and the response tells the caller the trace id.
+        HttpResponse<String> startedResponse = client.get("/slots/s-1", access);
+        JsonNode started = GatewayClient.json(startedResponse);
+        assertThat(started.get("traceparentCount").asInt()).isEqualTo(1);
+        // Flags: bit 0 = sampled; OpenTelemetry also sets bit 1 ("trace id is random"), so 01 or 03.
+        assertThat(started.get("traceparent").asString()).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-0[13]");
+        assertThat(traceId(startedResponse.headers().firstValue("traceparent").orElseThrow()))
+                .isEqualTo(traceId(started.get("traceparent").asString()));
 
+        // The caller's trace is continued (same trace id), but the parent is now the gateway's
+        // span, not the caller's: the gateway is a hop of its own in the trace.
         String callers = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
         JsonNode kept = GatewayClient.json(client.get("/slots/s-1", access, Map.of("traceparent", callers)));
-        assertThat(kept.get("traceparent").asString()).isEqualTo(callers);
+        assertThat(kept.get("traceparentCount").asInt()).isEqualTo(1);
+        assertThat(traceId(kept.get("traceparent").asString())).isEqualTo("0af7651916cd43dd8448eb211c80319c");
+        assertThat(kept.get("traceparent").asString()).isNotEqualTo(callers);
+    }
+
+    private static String traceId(String traceparent) {
+        return traceparent.split("-")[1];
     }
 
     @Test

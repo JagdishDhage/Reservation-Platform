@@ -27,6 +27,7 @@ import com.reservationplatform.payment.payment.FakePaymentProvider;
 import com.reservationplatform.payment.payment.PaymentRepository;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 
 @Configuration
 public class PaymentConfig {
@@ -37,12 +38,13 @@ public class PaymentConfig {
     @Bean
     FakePaymentProvider fakePaymentProvider(@Value("${payment.provider.fail-rate}") double failRate,
                                             @Value("${payment.provider.latency-ms}") long latencyMs,
-                                            @Value("${payment.provider.fail-first-n}") int failFirstN) {
+                                            @Value("${payment.provider.fail-first-n}") int failFirstN,
+                                            ObservationRegistry observations) {
         if (failRate > 0 || latencyMs > 0 || failFirstN > 0) {
             log.warn("CHAOS: fake payment provider FAIL_RATE={} LATENCY_MS={} FAIL_FIRST_N={}",
                     failRate, latencyMs, failFirstN);
         }
-        return new FakePaymentProvider(failRate, Duration.ofMillis(latencyMs), failFirstN);
+        return new FakePaymentProvider(failRate, Duration.ofMillis(latencyMs), failFirstN, observations);
     }
 
     @Bean
