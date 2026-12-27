@@ -1,0 +1,25 @@
+# NAIVE on purpose (CLAUDE.md rule 6): the same environment as infra/k8s/local, but the
+# Deployments look like a first attempt: no startup, readiness or liveness probe, and no preStop
+# pause. Only `make demo-rolling-update` uses it, to show what goes wrong during a rollout:
+#   - no readiness probe: a new pod counts as ready as soon as its process starts, about 10 s
+#     before Spring listens on its port, so requests sent to it fail and the old pod is removed
+#     too early;
+#   - no preStop pause: the old pod stops while some nodes still send it requests.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../local
+
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/containers/0/startupProbe
+      - op: remove
+        path: /spec/template/spec/containers/0/readinessProbe
+      - op: remove
+        path: /spec/template/spec/containers/0/livenessProbe
+      - op: remove
+        path: /spec/template/spec/containers/0/lifecycle

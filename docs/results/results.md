@@ -32,6 +32,10 @@ Service containers are limited to 512 MB each, Hikari pool = 10 connections (def
 | 9 | tracing-drill | services / spans in one reservation's trace (5 traces) | n/a | 5 / 42 | 2026-12-27, `make demo-tracing-drill` |
 | 9 | tracing-drill | slow span found automatically (payment +2 s): payment.provider.charge, self time | n/a | 5 of 5 traces, 2001 ms | 2026-12-27, `make demo-tracing-drill` |
 | 9 | tracing-drill | time for a person to find the slow span using only Grafana | n/a | NOT RUN | owner, see `docs/results/tracing-drill.md` |
+| - | rolling-update (Phase 7, k3d) | failed requests while gateway, inventory and reservation are rolled at once, 20 POST/s + 10 GET/s through the gateway | 300 of 4,501 (6.7%) | 1 of 18,007 over 4 runs (0, 0, 0 in runs 2-4) | 2026-12-27, `make demo-rolling-update` |
+| - | rolling-update (Phase 7, k3d) | accepted reservations not CONFIRMED after the run | 0 of 2,798 | 0 in every run | 2026-12-27, `make demo-rolling-update` |
+| - | pod-kill (Phase 7, k3d) | SIGKILL to a reservation JVM and the payment JVM under load, 2 runs: failed requests / reservations not CONFIRMED | n/a | run 1: 0 of 2,701 / 0 of 1,801; run 2: 13 of 2,702 (all before the first kill, see detail) / 0 of 1,802 | 2026-12-27, `make demo-pod-kill` |
+| - | aws-subset (Phase 7) | gateway + reservation on k3s on one EC2 instance | n/a | NOT RUN (manifests tested on k3d, see `docs/deployment.md`) | |
 | 10 | load-report | throughput, p50/p95/p99 | NOT RUN | NOT RUN | |
 
 ## 1. Dual write: detail (`make demo-dual-write`, 2026-12-26)
@@ -314,3 +318,66 @@ How to read it:
 - With 2 s injected, the decision time grows by about 1 s per reservation: one arrives every
   second, payment takes 2 s each and handles them one at a time, so a queue builds.
 - The human drill time is NOT RUN until the owner does it (CLAUDE.md rule 8).
+
+## Phase 7: Kubernetes demos, detail (k3d, 2026-12-27)
+
+Setup: one-node k3d cluster on the machine above; the 5 services as Deployments (gateway,
+inventory and reservation with 2 pods each, 512 Mi each); datastores in docker-compose
+(ADR 0010). Traffic: k6 through the gateway at localhost:8080, 20 POST /reservations/s + 10
+GET /slots/{id}/s, as alice, bob and carol. Failed = not 202/200 within 10 s, first attempt.
+After each run every accepted reservation is followed to its final status through the gateway.
+
+### Rolling update (`make demo-rolling-update`)
+
+At 15 s, `kubectl rollout restart` for gateway, inventory-service and reservation-service at once.
+Traffic runs for 150 s.
+
+| Run | Manifests | Rollouts reported done at | POST failed | GET failed | POST p99 / max ms | Reservations CONFIRMED |
+|---|---|---|---|---|---|---|
+| naive | no probes, no preStop | 17 s, 18 s, 19 s | 202 of 3,000 | 98 of 1,501 | 1765 / 3309 | 2,798 of 2,798 |
+| fixed 1 | probes, maxUnavailable 0, preStop 10 s, graceful shutdown | 37 s, 44 s, 45 s | 1 of 3,001 (HTTP 500) | 0 of 1,501 | 94 / 2497 | 3,000 of 3,000 |
+| fixed 2 | same | 35 s, 38 s, 38 s | 0 of 3,001 | 0 of 1,501 | 69 / 2381 | 3,002 of 3,002 |
+| fixed 3 | same | 32 s, 41 s, 42 s | 0 of 3,001 | 0 of 1,501 | 74 / 1851 | 3,002 of 3,002 |
+| fixed 4 | same | 32 s, 39 s, 40 s | 0 of 3,000 | 0 of 1,501 | 73 / 1897 | 3,001 of 3,001 |
+
+How to read it:
+- Naive: Kubernetes reported all three rollouts finished within 4 s: with no readiness probe a pod
+  counts as ready when its process starts. All 300 failures fell between 15 and 30 s, the time the
+  new JVMs took to start listening. 293 got no answer (connection refused), 7 got HTTP 500.
+- Fixed: rollouts take 20 to 30 s because each new pod must pass its readiness probe before an
+  old one is removed. Run 1 had one HTTP 500 on a POST, in the 35-40 s window, when the gateway's
+  last old pod was stopping. The cause was not captured: the pod that answered was already gone,
+  and Tempo had no error span for it. Since then k6 logs each failure's body and traceparent. My
+  untested suspicion is the keep-alive race: the gateway reuses an idle connection that a stopping
+  backend has just closed; Java's HTTP client retries GETs on a fresh connection by itself but
+  not POSTs. Not fixed, because the cause is not proven.
+- The p99 stays under 100 ms in the fixed runs; the max (about 2 s) is a request that waited for a
+  freshly started JVM.
+
+### Pod crash (`make demo-pod-kill`)
+
+At 20 s the JVM of one reservation-service pod is killed with SIGKILL (from the k3d node), at 40 s
+the JVM of the only payment-service pod. Traffic runs for 90 s; failed POSTs would be retried once
+with the same Idempotency-Key.
+
+| | Run 1 | Run 2 (right after `k3d cluster start`) |
+|---|---|---|
+| Containers | both exited with code 137 (SIGKILL), restarted by the kubelet; JVMs back in 5.6 s (reservation) and 4.5 s (payment) | same; reservation ready again 20 s after its kill, payment 9 s |
+| Requests | 1,800 POST + 901 GET, 0 failed | 1,801 POST + 901 GET, 13 failed (9 POST, 4 GET), all timed out (10 s) and all started between 10 and 15 s, before the first kill at 20 s; the 9 POSTs succeeded when retried with the same key |
+| Reservations | 1,801 accepted, 1,801 CONFIRMED | 1,802 accepted, 1,802 CONFIRMED |
+| Seats | 98,199 + 1,801 = 100,000; holds = accepted | 98,198 + 1,802 = 100,000; holds = accepted |
+
+The 13 timeouts in run 2 are not from the kills (they came 5 to 10 s earlier). The cluster had
+been restarted minutes before (`k3d cluster start` after `make test`). Tempo has no slow trace for
+that window, so those requests never reached a gateway JVM: they stalled in front of it (the k3d
+load balancer or the node's routing). The exact cause was not found.
+
+How to read it: no request failed at the moment of a kill, in either run. When a container dies,
+the kubelet marks the pod not ready at once, and the Service stops routing to it; a request fails
+only if it was inside the JVM at that instant (each takes about 15 ms). All sagas finished, including any whose step
+the killed JVMs were handling at that moment (the demo does not count how many there were): work
+committed to the outbox was published by the other reservation pod or after the restart, and
+Kafka redelivered what the payment JVM had not committed. An earlier
+version used `kubectl delete pod --force`, which is a polite exit rather than a crash, so it was
+replaced.
+

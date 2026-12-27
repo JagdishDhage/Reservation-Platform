@@ -1,0 +1,8 @@
+# reservation-service: the Deployment and the Service. Environment-specific values (database URL, credentials,
+# feature switches) are NOT here: they come from the ConfigMap and Secret named reservation-service-config and
+# reservation-service-secrets, which each environment (infra/k8s/local, infra/k8s/aws) generates.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml

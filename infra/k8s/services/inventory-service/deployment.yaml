@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-service
+  labels:
+    app.kubernetes.io/name: inventory-service
+    app.kubernetes.io/part-of: reservation-platform
+spec:
+  # Two copies: on the request path (GET /slots, the availability check).
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inventory-service
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Start one new pod first (surge), and never remove an old pod before a new one is READY
+      # (maxUnavailable 0). "Ready" = the readiness probe below passes.
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: inventory-service
+        app.kubernetes.io/part-of: reservation-platform
+    spec:
+      # Must be longer than preStop (10 s) + Spring's graceful shutdown (20 s). After this the
+      # kubelet kills the JVM (SIGKILL) whatever it is doing.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        # The image runs as uid 10001 (infra/docker/service.Dockerfile); refuse to start as root.
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: reservation-platform/inventory-service:dev
+          # The image is loaded into the cluster by `make k3d-up` / the AWS script, never pulled.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8081
+          envFrom:
+            - configMapRef:
+                name: platform-config
+            - configMapRef:
+                name: inventory-service-config
+            - secretRef:
+                name: inventory-service-secrets
+          # Startup: up to 2 minutes to boot (Spring + Flyway). Liveness and readiness only start
+          # counting once this has passed, so a slow start is never mistaken for a hang.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          # Liveness: "is the JVM stuck?" 3 failures in a row (30 s) = restart the container.
+          # Only the app's own state (management.endpoint.health.group.liveness), never the database.
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Readiness: "may I get traffic?" Not ready = removed from the Service's endpoints (no
+          # restart). Includes the service's own database (group.readiness in application.yml).
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            # On delete, Kubernetes does two things AT THE SAME TIME: removes the pod from the
+            # Service's endpoints, and starts stopping the container. The endpoint change takes a
+            # moment to reach every node, so for that moment new requests still arrive. Waiting
+            # 10 s before the JVM gets SIGTERM lets them land on a pod that still serves them.
+            preStop:
+              sleep:
+                seconds: 10
+          resources:
+            # Memory: request = limit, the same 512 MB as in docker-compose. Memory cannot be
+            # throttled, only killed (OOMKilled), so reserve exactly what the pod may use.
+            # CPU: request a little, allow bursts to 2 cores (JVM startup is CPU hungry). The JVM
+            # sizes its GC and thread pools from the CPU LIMIT, so a limit of 1 would make it
+            # behave like a 1-core machine.
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            # The root filesystem is read-only; Tomcat and the JVM still need a scratch /tmp.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

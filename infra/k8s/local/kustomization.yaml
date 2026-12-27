@@ -1,0 +1,78 @@
+# The local k3d environment: all 5 services in Kubernetes, the datastores in docker-compose.
+#
+#   make k3d-up                                       builds, creates the cluster, applies this
+#   kubectl --context k3d-reservation-platform apply -k infra/k8s/local    apply by hand
+#
+# Postgres x4, Redpanda, Redis and Grafana LGTM stay in docker-compose (`make infra-up`). The k3d
+# cluster is created on the same Docker network, so pods reach them by their compose names
+# (postgres-inventory, redpanda, ...). Why: docs/adr/0010-datastores-stay-in-docker-compose.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: reservation-platform
+
+resources:
+  - namespace.yaml
+  - ../services/gateway
+  - ../services/inventory-service
+  - ../services/reservation-service
+  - ../services/payment-service
+  - ../services/notification-service
+
+# Generators add a hash of the content to each name (platform-config-7c9f...) and rewrite the
+# Deployments to use it. So changing a value creates a NEW ConfigMap and the Deployment rolls its
+# pods to pick it up. A plain ConfigMap edited in place would be read only by pods started later.
+configMapGenerator:
+  # Shared by every service. Same values as the x-service block in docker-compose.yml.
+  - name: platform-config
+    literals:
+      - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 -Xss512k
+      - OTLP_ENDPOINT=http://lgtm:4318
+      - LOGGING_STRUCTURED_FORMAT_CONSOLE=logstash
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=redpanda:9092
+      - SPRING_DATA_REDIS_HOST=redis
+  - name: gateway-config
+    literals:
+      - INVENTORY_URI=http://inventory-service:8081
+      - RESERVATION_URI=http://reservation-service:8082
+      # The Kubernetes demos measure failed requests during a rollout or a pod kill; a 429 from
+      # the rate limiter would count as one. Rate limiting itself is shown by `make demo-redis-down`.
+      - RATELIMIT_PER_USER_REQUESTS=1000000
+      - RATELIMIT_PER_IP_REQUESTS=1000000
+  - name: inventory-service-config
+    literals:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-inventory:5432/inventory
+  - name: reservation-service-config
+    literals:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-reservation:5432/reservation
+      - RESERVATION_INVENTORY_BASEURL=http://inventory-service:8081
+  - name: payment-service-config
+    literals:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-payment:5432/payment
+      - FAIL_RATE=0
+      - LATENCY_MS=0
+  - name: notification-service-config
+    literals:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres-notification:5432/notification
+
+# DEV VALUES ONLY, the same as docker-compose. A Secret is only base64-encoded, not encrypted:
+# real credentials would come from outside the repo (sealed-secrets, a cloud secret manager).
+secretGenerator:
+  - name: gateway-secrets
+    literals:
+      - AUTH_JWT_SECRET=k3d-demo-secret-not-for-production-0123456789
+  - name: inventory-service-secrets
+    literals:
+      - SPRING_DATASOURCE_USERNAME=inventory
+      - SPRING_DATASOURCE_PASSWORD=inventory
+  - name: reservation-service-secrets
+    literals:
+      - SPRING_DATASOURCE_USERNAME=reservation
+      - SPRING_DATASOURCE_PASSWORD=reservation
+  - name: payment-service-secrets
+    literals:
+      - SPRING_DATASOURCE_USERNAME=payment
+      - SPRING_DATASOURCE_PASSWORD=payment
+  - name: notification-service-secrets
+    literals:
+      - SPRING_DATASOURCE_USERNAME=notification
+      - SPRING_DATASOURCE_PASSWORD=notification

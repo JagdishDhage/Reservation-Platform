@@ -1,0 +1,7 @@
+# payment-service: the Deployment. Environment-specific values (database URL, credentials,
+# feature switches) are NOT here: they come from the ConfigMap and Secret named payment-service-config and
+# payment-service-secrets, which each environment (infra/k8s/local, infra/k8s/aws) generates.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
